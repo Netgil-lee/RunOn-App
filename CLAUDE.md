@@ -99,6 +99,8 @@ BottomTab 5개: `홈(HomeTab)` / `모임(ScheduleTab)` / `지도(MapTab)` / `커
 
 카카오맵을 **WebView**로 렌더링 (`components/HanRiverMap.js`, `components/RouteMap.js`). React Native ↔ WebView 간 `postMessage`/`onMessage`로 통신.
 
+바텀시트(`@gorhom/bottom-sheet`, 3단)의 목록은 `components/map/`(`SheetParts`, `EventCard`, `PlaceRow`)로 그린다. 접힌 상태 높이는 `SHEET_COLLAPSED_VISIBLE_HEIGHT`이고, 제목 줄 아래 한 칸이 접히면 미리보기·펼치면 검색창으로 바뀐다. 정렬·칩 필터·거리 문구는 `utils/mapSheetList.js`, 영업 상태는 `utils/openStatus.js`. 모임은 처음엔 전체를 불러오고 현재 위치 버튼을 누르면 반경 3km로 좁혀진다(`isNearbyFiltered`). 카페·푸드는 항상 전체.
+
 ### 환경 설정 (`config/environment.js`)
 
 `__DEV__`로 dev/staging/prod 자동 분기. 모든 API 키는 `config/environment.js`에서 `Constants.expoConfig.extra`를 통해 로드. TestFlight에서는 `prod` 환경 사용.
