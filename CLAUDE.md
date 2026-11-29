@@ -99,6 +99,14 @@ BottomTab 5개: `홈(HomeTab)` / `모임(ScheduleTab)` / `지도(MapTab)` / `커
 
 탭은 채팅 / 게시판 두 개(모임 목록은 지도탭과 홈). 다른 화면은 `activeTab: '채팅' | '게시판'` 파라미터로 탭을 연다. 채팅 목록은 종료·삭제된 모임의 채팅방을 빼고 최근 대화 순, 안 읽은 수는 `notifications`의 `message` 알림으로 센다. 시각 문구·거르기·정렬·게시글 분류는 `utils/communityList.js`(채팅방 `ChatScreen`, 게시글 `PostDetailScreen`도 함께 사용). 스펙과 결정 기록은 `design/community-tab-redesign/`.
 
+### 회원가입·온보딩
+
+`LoginScreen`(번호 + 약관) → `VerificationScreen`(6칸 인증번호, 다 채우면 자동 확인) → `OnboardingScreen`(4단계: 기본 정보 / 러닝 레벨 / 달리는 곳 / 러닝 취향) → `AppIntroScreen`(알림·Apple 건강 권한 확인, 여기서 `completeOnboarding`). 단계 진행 판정과 생년월일 해석은 `utils/onboardingSteps.js`. 로그인 전 두 화면은 다크 고정. 스펙과 결정 기록은 `design/onboarding-redesign/`.
+
+### 프로필 (`screens/ProfileScreen.js`, `screens/ParticipantScreen.js`)
+
+프로필 탭은 상단 기본 정보 아래에 "러닝 프로필 / 커뮤니티 활동" 두 탭, 참여자 프로필은 탭 없이 한 화면. 두 화면이 `components/profile/ProfileSections.js`의 카드(러닝 취향·활동 숫자·러닝 매너·받은 태그)와 `MannerDistanceDisplay`를 함께 쓴다. 매너거리 단계, 받은 태그 해석, 나와 같은 취향 표시는 `utils/profileView.js`. 스펙과 결정 기록은 `design/profile-redesign/`.
+
 ### 하단 탭바 (`components/PillTabBar.js`)
 
 화면 위에 떠 있는 알약 모양(반투명 + 블러)이라 레이아웃 공간을 차지하지 않는다. 탭 화면의 스크롤 하단 여백과 하단 고정 버튼은 `constants/layout.js`의 `useTabBarSpace()`만큼 띄울 것.

@@ -23,13 +23,14 @@ import { doc, getDoc, updateDoc, getFirestore } from 'firebase/firestore';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
-import OnboardingTimeSelector from '../components/OnboardingTimeSelector';
-import OnboardingStyleSelector from '../components/OnboardingStyleSelector';
-import OnboardingSeasonSelector from '../components/OnboardingSeasonSelector';
-import OnboardingGoalSelector from '../components/OnboardingGoalSelector';
-import OnboardingBioInput from '../components/OnboardingBioInput';
-import OnboardingLevelSelector from '../components/OnboardingLevelSelector';
-import OnboardingCourseSelector from '../components/OnboardingCourseSelector';
+import PreferenceChipGroup from '../components/profile/PreferenceChipGroup';
+import {
+  PreferenceCard,
+  ActivityStatsRow,
+  MannerScoreCard,
+  TagBarsCard,
+} from '../components/profile/ProfileSections';
+import { buildProfileMeta } from '../utils/profileView';
 import evaluationService from '../services/evaluationService';
 import storageService from '../services/storageService';
 import mannerDistanceService from '../services/mannerDistanceService';
@@ -39,12 +40,11 @@ import {
   HAN_RIVER_PARKS, 
   RIVER_SIDES, 
   RUNNING_LEVELS, 
-  getCourseName, 
-  getSeasonTitle, 
-  getGoalTitle,
+  TIME_OPTIONS,
+  RUNNING_STYLE_OPTIONS,
+  SEASON_OPTIONS,
+  GOAL_OPTIONS,
   getLevelInfo,
-  getTimeTitle,
-  getStyleTitle
 } from '../constants/onboardingOptions';
 import { useTabBarSpace } from '../constants/layout';
 
@@ -130,6 +130,9 @@ const calculateAge = (birthDate) => {
   }
 };
 
+// 소개를 쓰지 않은 프로필에 들어가는 안내용 기본 문구 (실제 소개로 취급하지 않는다)
+const BIO_PLACEHOLDER = '자기소개를 입력해주세요.';
+
 const normalizeInstagramId = (value = '') => {
   return value
     .trim()
@@ -165,8 +168,6 @@ const ProfileScreen = ({ navigation }) => {
     darkMode: false,
     accountEmail: user?.email || '',
   });
-  const [editBtnPressed, setEditBtnPressed] = useState(false);
-  const [profileImagePressed, setProfileImagePressed] = useState(false);
   const [activeTab, setActiveTab] = useState('runningProfile'); // 'runningProfile' 또는 'community'
   const [mannerDistance, setMannerDistance] = useState(null);
   const [socialModalVisible, setSocialModalVisible] = useState(false);
@@ -416,6 +417,7 @@ const ProfileScreen = ({ navigation }) => {
           thisMonth: communityStats.thisMonthParticipated || 0,
           hostedEvents: communityStats.hostedEvents || 0,
           mannerScore: communityStats.averageMannerScore || 5.0, // 기본값 5.0
+          mannerScoreCount: communityStats.mannerScoreCount || 0,
           tags: formattedTags,
           negativeTags: formattedNegativeTags,
           specialSituations: formattedSpecialSituations,
@@ -495,7 +497,7 @@ const ProfileScreen = ({ navigation }) => {
       
       setEditData({
         nickname: currentNickname,
-        bio: profile.bio || '',
+        bio: profile.bio === BIO_PLACEHOLDER ? '' : (profile.bio || ''),
         birthDate: profile.birthDate || '',
         gender: profile.gender || '',
         runningProfile: {
@@ -780,6 +782,33 @@ const ProfileScreen = ({ navigation }) => {
     profile?.profile?.profileImage
   ].find((url) => typeof url === 'string' && url.startsWith('http')) || null;
   
+  const bioText = profile?.bio && profile.bio !== BIO_PLACEHOLDER ? profile.bio : '';
+  const profileMeta = buildProfileMeta({
+    gender: profile?.gender,
+    age: profile?.birthDate ? calculateAge(profile.birthDate) : null,
+    joined: getJoinDate(profile?.createdAt),
+  });
+  // 프로필 수정에서 바꿀 수 없는 정보 한 줄
+  const lockedInfo = [
+    editData.nickname,
+    buildProfileMeta({
+      gender: editData.gender,
+      age: editData.birthDate ? calculateAge(editData.birthDate) : null,
+    }),
+  ].filter(Boolean).join(' · ');
+
+  const toggleEditPreference = (key, id) =>
+    setEditData((d) => {
+      const list = d.runningProfile?.[key] || [];
+      return {
+        ...d,
+        runningProfile: {
+          ...d.runningProfile,
+          [key]: list.includes(id) ? list.filter((x) => x !== id) : [...list, id],
+        },
+      };
+    });
+
   if (loading && !profile) {
     // console.log('⏳ ProfileScreen: 로딩 중...');
     return (
@@ -812,329 +841,107 @@ const ProfileScreen = ({ navigation }) => {
         contentContainerStyle={{ paddingBottom: tabBarSpace + 20, paddingHorizontal: 0 }}
         scrollEventThrottle={100}
       >
-        {/* 상단 프로필 카드 */}
-        <View style={styles.profileCard}>
-          <View style={styles.profileCardContentRow}>
-            <View style={styles.profileImageWrapWithEdit}>
-              <TouchableOpacity
-                style={[styles.profileImageWrap, profileImagePressed && styles.profileImageWrapPressed]}
-                onPress={handleProfileImageEdit}
-                onPressIn={() => setProfileImagePressed(true)}
-                onPressOut={() => setProfileImagePressed(false)}
-                activeOpacity={0.8}
-              >
-                {profileImageUri ? (
-                  <Image source={{ uri: profileImageUri }} style={styles.profileImage} />
-                ) : (
-                  <View style={styles.profileImagePlaceholder}>
-                    <Ionicons name="person" size={40} color="#fff" />
-                  </View>
-                )}
-
-                <View style={styles.profileImageEditIcon}>
-                  <Ionicons name="camera" size={16} color="#fff" />
+        {/* 상단 프로필 (스펙: design/profile-redesign/README.md) */}
+        <View style={styles.pfHeader}>
+          <View style={styles.pfHeaderRow}>
+            <TouchableOpacity
+              style={styles.pfAvatarWrap}
+              onPress={handleProfileImageEdit}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="프로필 사진 변경"
+            >
+              {profileImageUri ? (
+                <Image source={{ uri: profileImageUri }} style={styles.pfAvatar} />
+              ) : (
+                <View style={[styles.pfAvatar, styles.pfAvatarPlaceholder]}>
+                  <Ionicons name="person" size={36} color={colors.TEXT_SECONDARY} />
                 </View>
-              </TouchableOpacity>
-              <View style={styles.socialAccountSlot}>
-                {currentInstagramId ? (
-                  <TouchableOpacity onPress={handleOpenSocialModal} activeOpacity={0.8}>
-                    <View style={styles.socialHandleContainer}>
-                      <Ionicons name="logo-instagram" size={12} color={colors.TEXT} style={styles.socialHandleIcon} />
-                      <Text style={styles.socialHandleText}>{currentInstagramId}</Text>
-                    </View>
-                  </TouchableOpacity>
-                ) : (
-                  <TouchableOpacity
-                    style={styles.socialAddButton}
-                    onPress={handleOpenSocialModal}
-                    activeOpacity={0.8}
-                  >
-                    <Ionicons name="logo-instagram" size={13} color={colors.PRIMARY} style={styles.socialAddIcon} />
-                    <Text style={styles.socialAddButtonText}>소셜계정 +</Text>
-                  </TouchableOpacity>
-                )}
+              )}
+              <View style={styles.pfAvatarBadge}>
+                <Ionicons name="camera" size={15} color={colors.ON_PRIMARY} />
               </View>
-              <TouchableOpacity
-                style={[styles.profileEditBtnMini, editBtnPressed && styles.profileEditBtnMiniActive]}
-                onPress={handleEdit}
-                onPressIn={() => setEditBtnPressed(true)}
-                onPressOut={() => setEditBtnPressed(false)}
-              >
-                <Ionicons name="create-outline" size={14} color={colors.TEXT} />
-                <Text style={styles.profileEditTextMini}>프로필 편집</Text>
-              </TouchableOpacity>
-            </View>
-            <View style={styles.profileTextCol}>
-              <View style={styles.profileNameRow}>
-                <Text style={styles.profileName}>{profile?.displayName || '닉네임 없음'}</Text>
-                <View style={styles.levelBadgeOutline}>
-                  <Text style={styles.levelBadgeText}>{getLevelInfo(profile?.runningProfile?.level).title}</Text>
+            </TouchableOpacity>
+            <View style={styles.pfHeaderText}>
+              <View style={styles.pfNameRow}>
+                <Text style={styles.pfName} numberOfLines={1}>{profile?.displayName || '닉네임 없음'}</Text>
+                <View style={styles.pfLevelBadge}>
+                  <Text style={styles.pfLevelBadgeText}>{getLevelInfo(profile?.runningProfile?.level).title}</Text>
                 </View>
               </View>
-              <Text style={styles.profileJoin}>가입일: {getJoinDate(profile?.createdAt)}</Text>
-              <View style={styles.profileInfoRow}>
-                {profile?.birthDate && calculateAge(profile.birthDate) && (
-                  <Text style={styles.profileInfo}>나이: {calculateAge(profile.birthDate)}세</Text>
-                )}
-                {profile?.gender && (
-                  <Text style={styles.profileInfo}>성별: {profile.gender === 'male' ? '남성' : profile.gender === 'female' ? '여성' : profile.gender}</Text>
-                )}
-              </View>
-              <Text style={styles.profileBio}>{profile?.bio || '자기소개가 없습니다.'}</Text>
+              {!!profileMeta && <Text style={styles.pfMeta}>{profileMeta}</Text>}
+              <Text style={[styles.pfBio, !bioText && styles.pfBioEmpty]}>
+                {bioText || '한 줄 소개를 추가해 보세요'}
+              </Text>
             </View>
+          </View>
+          <View style={styles.pfActionRow}>
+            <TouchableOpacity
+              style={[styles.pfOutlineButton, styles.pfOutlineButtonGrow]}
+              onPress={handleEdit}
+              accessibilityRole="button"
+            >
+              <Text style={styles.pfOutlineButtonText}>프로필 편집</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.pfOutlineButton}
+              onPress={handleOpenSocialModal}
+              accessibilityRole="button"
+              accessibilityLabel={currentInstagramId ? `인스타그램 계정 ${currentInstagramId}` : '인스타그램 계정 추가'}
+            >
+              <Ionicons name="logo-instagram" size={18} color={colors.TEXT} />
+              <Text style={styles.pfOutlineButtonText} numberOfLines={1}>
+                {currentInstagramId || '인스타 추가'}
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
 
-
-
-        {/* 탭 네비게이션 */}
-        <View style={styles.tabNavigationContainer}>
-          <View style={styles.tabContainer}>
+        {/* 탭 */}
+        <View style={styles.pfTabs}>
+          {[
+            { id: 'runningProfile', label: '러닝 프로필' },
+            { id: 'community', label: '커뮤니티 활동' },
+          ].map((tab) => (
             <TouchableOpacity
-              style={[styles.tabButton, activeTab === 'runningProfile' && styles.activeTabButton]}
-              onPress={() => setActiveTab('runningProfile')}
+              key={tab.id}
+              style={[styles.pfTab, activeTab === tab.id && styles.pfTabOn]}
+              onPress={() => setActiveTab(tab.id)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: activeTab === tab.id }}
             >
-              <Text style={[styles.tabText, activeTab === 'runningProfile' && styles.activeTabText]}>
-                러닝 프로필
-              </Text>
+              <Text style={[styles.pfTabText, activeTab === tab.id && styles.pfTabTextOn]}>{tab.label}</Text>
             </TouchableOpacity>
-            
-            <TouchableOpacity
-              style={[styles.tabButton, activeTab === 'community' && styles.activeTabButton]}
-              onPress={() => setActiveTab('community')}
-            >
-              <Text style={[styles.tabText, activeTab === 'community' && styles.activeTabText]}>
-                커뮤니티 활동
-              </Text>
-            </TouchableOpacity>
-          </View>
+          ))}
         </View>
 
         {/* 러닝 프로필 탭 */}
         {activeTab === 'runningProfile' && (
-          <View style={styles.tabContent}>
-            {/* 매너거리 카드 */}
+          <View style={styles.pfTabContent}>
             {mannerDistance && (
-              <View style={styles.mannerDistanceCard}>
-                <MannerDistanceDisplay 
-                  currentDistance={mannerDistance.currentDistance}
-                  animated={true}
-                  showGoal={true}
-                  size="medium"
-                />
+              <View style={styles.pfCard}>
+                <MannerDistanceDisplay currentDistance={mannerDistance.currentDistance} animated />
               </View>
             )}
-
-            {/* 선호 코스 카드 */}
-            <View style={styles.runningProfileCard}>
-              <View style={styles.cardHeader}>
-                <Ionicons name="location-outline" size={20} color={colors.PRIMARY} />
-                <Text style={styles.cardTitle}>선호 코스</Text>
-              </View>
-              <View style={styles.tagRow}>
-                {(profile?.runningProfile?.preferredCourses || ['-']).map((c, i) => (
-                  <View key={i} style={styles.tagOutline}> 
-                    <Text style={styles.tagTextOutline}>{getCourseName(c)}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-
-            {/* 선호 시간 카드 */}
-            <View style={styles.runningProfileCard}>
-              <View style={styles.cardHeader}>
-                <Ionicons name="time-outline" size={20} color={colors.PRIMARY} />
-                <Text style={styles.cardTitle}>선호 시간</Text>
-              </View>
-              <View style={styles.tagRow}>
-                {(profile?.runningProfile?.preferredTimes || ['-']).map((t, i) => (
-                  <View key={i} style={styles.tagOutline}> 
-                    <Text style={styles.tagTextOutline}>{getTimeTitle(t)}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-
-            {/* 러닝 스타일 카드 */}
-            <View style={styles.runningProfileCard}>
-              <View style={styles.cardHeader}>
-                <Ionicons name="flash-outline" size={20} color={colors.PRIMARY} />
-                <Text style={styles.cardTitle}>러닝 스타일</Text>
-              </View>
-              <View style={styles.tagRow}>
-                {(profile?.runningProfile?.runningStyles || ['-']).map((s, i) => (
-                  <View key={i} style={styles.tagOutline}> 
-                    <Text style={styles.tagTextOutline}>{getStyleTitle(s)}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-
-            {/* 선호 계절 카드 */}
-            <View style={styles.runningProfileCard}>
-              <View style={styles.cardHeader}>
-                <Ionicons name="cloud-outline" size={20} color={colors.PRIMARY} />
-                <Text style={styles.cardTitle}>선호 계절</Text>
-              </View>
-              <View style={styles.tagRow}>
-                {(profile?.runningProfile?.favoriteSeasons || ['-']).map((s, i) => (
-                  <View key={i} style={styles.tagOutline}> 
-                    <Text style={styles.tagTextOutline}>{getSeasonTitle(s)}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-
-            {/* 러닝 목표 카드 */}
-            <View style={styles.runningProfileCard}>
-              <View style={styles.cardHeader}>
-                <Ionicons name="trophy-outline" size={20} color={colors.PRIMARY} />
-                <Text style={styles.cardTitle}>러닝 목표</Text>
-              </View>
-              <View style={styles.tagRow}>
-                {(profile?.runningProfile?.currentGoals || ['-']).map((g, i) => (
-                  <View key={i} style={styles.tagOutline}> 
-                    <Text style={styles.tagTextOutline}>{getGoalTitle(g)}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
+            <PreferenceCard runningProfile={profile?.runningProfile} onEdit={handleEdit} highlightAll />
           </View>
         )}
 
         {/* 커뮤니티 활동 탭 */}
         {activeTab === 'community' && (
-          <View style={styles.tabContent}>
-            {/* 2x2 통계 그리드 */}
-            <View style={styles.statsGrid}>
-              {/* 러닝 매너 카드 */}
-              <View style={styles.statCard}>
-                <View style={styles.statCardContent}>
-                  <View style={styles.statIconContainer}>
-                    <Ionicons name="heart" size={20} color="#FF0073" />
-                  </View>
-                  <Text style={styles.statNumber}>{activity.mannerScore}</Text>
-                </View>
-                <Text style={styles.statLabel}>러닝 매너</Text>
-                {/* 프로그레스 바 */}
-                <View style={styles.progressBarContainer}>
-                  <View style={styles.progressBar}>
-                    <View 
-                      style={[
-                        styles.progressFill, 
-                        { width: `${(activity.mannerScore / 5) * 100}%` }
-                      ]} 
-                    />
-                  </View>
-                </View>
-              </View>
-
-              {/* 총 참여 카드 */}
-              <View style={styles.statCard}>
-                <View style={styles.statCardContent}>
-                  <View style={styles.statIconContainer}>
-                    <Ionicons name="people" size={20} color={colors.TEXT} />
-                  </View>
-                  <Text style={styles.statNumberWhite}>{activity.totalParticipated}</Text>
-                </View>
-                <Text style={styles.statLabel}>총 참여</Text>
-              </View>
-
-              {/* 이번 달 카드 */}
-              <View style={styles.statCard}>
-                <View style={styles.statCardContent}>
-                  <View style={styles.statIconContainer}>
-                    <Ionicons name="calendar" size={20} color={colors.TEXT} />
-                  </View>
-                  <Text style={styles.statNumberWhite}>{activity.thisMonth}</Text>
-                </View>
-                <Text style={styles.statLabel}>이번 달</Text>
-              </View>
-
-              {/* 주최 모임 카드 */}
-              <View style={styles.statCard}>
-                <View style={styles.statCardContent}>
-                  <View style={styles.statIconContainer}>
-                    <Ionicons name="trophy" size={20} color={colors.TEXT} />
-                  </View>
-                  <Text style={styles.statNumberWhite}>{activity.hostedEvents}</Text>
-                </View>
-                <Text style={styles.statLabel}>주최 모임</Text>
-              </View>
-            </View>
-
-            {/* 긍정적 매너 태그 카드 */}
-            <View style={styles.mannerTagsCard}>
-              <View style={styles.cardHeader}>
-                <Ionicons name="star" size={20} color={colors.PRIMARY} />
-                <Text style={styles.cardTitle}>좋았던 점</Text>
-                <Text style={styles.tagCountText}>({activity.tags.length}개)</Text>
-              </View>
-              <View style={styles.tagRow}>
-                {activity.tags.length > 0 ? (
-                  activity.tags.map((tag, i) => {
-                    // [1 #태그명] 형태에서 태그명과 개수 추출
-                    const match = tag.match(/^\[(\d+)\s*#\s*(.+)\]$/);
-                    const count = match ? match[1] : '1';
-                    const cleanTag = match ? match[2] : tag.replace(/^\[\d+\s*#\s*/, '').replace(/\]$/, '');
-                    return (
-                      <View key={i} style={styles.tagOutline}> 
-                        <Text style={styles.tagTextOutline}>{cleanTag}</Text>
-                        <Text style={styles.tagCountBadge}>{count}</Text>
-                      </View>
-                    );
-                  })
-                ) : (
-                  <Text style={styles.noTagsText}>아직 받은 긍정적 태그가 없습니다.</Text>
-                )}
-              </View>
-            </View>
-
-            {/* 부정적 태그 카드 */}
+          <View style={styles.pfTabContent}>
+            <MannerScoreCard score={activity.mannerScore} count={activity.mannerScoreCount} />
+            <ActivityStatsRow stats={activity} />
+            <TagBarsCard title="좋았던 점" tags={activity.tags} emptyText="아직 받은 태그가 없어요" />
+            {/* 아래 두 카드는 다른 사람의 프로필 화면에는 나오지 않는다 */}
             {activity.negativeTags && activity.negativeTags.length > 0 && (
-              <View style={styles.mannerTagsCard}>
-                <View style={styles.cardHeader}>
-                  <Ionicons name="alert-circle" size={20} color="#FF6B6B" />
-                  <Text style={styles.cardTitle}>아쉬웠던 점</Text>
-                </View>
-                <View style={styles.tagRow}>
-                  {activity.negativeTags.map((tag, i) => {
-                    // [1 #태그명] 형태에서 태그명만 추출
-                    const cleanTag = tag.replace(/^\[\d+\s*#\s*/, '').replace(/\]$/, '');
-                    return (
-                      <View key={i} style={styles.negativeTagOutline}> 
-                        <Text style={styles.negativeTagTextOutline}>{cleanTag}</Text>
-                      </View>
-                    );
-                  })}
-                </View>
-              </View>
+              <TagBarsCard title="아쉬웠던 점" note="나만 볼 수 있어요" tone="warning" tags={activity.negativeTags} />
             )}
-
-            {/* 특별상황 카드 */}
             {activity.specialSituations && activity.specialSituations.length > 0 && (
-              <View style={styles.mannerTagsCard}>
-                <View style={styles.cardHeader}>
-                  <Ionicons name="warning" size={20} color="#FFA500" />
-                  <Text style={styles.cardTitle}>특별 상황</Text>
-                </View>
-                <View style={styles.tagRow}>
-                  {activity.specialSituations.map((situation, i) => {
-                    // [1 #상황명] 형태에서 상황명만 추출
-                    const cleanSituation = situation.replace(/^\[\d+\s*#\s*/, '').replace(/\]$/, '');
-                    return (
-                      <View key={i} style={styles.specialSituationTagOutline}> 
-                        <Text style={styles.specialSituationTagTextOutline}>{cleanSituation}</Text>
-                      </View>
-                    );
-                  })}
-                </View>
-              </View>
+              <TagBarsCard title="특별 상황" note="나만 볼 수 있어요" tone="warning" tags={activity.specialSituations} />
             )}
           </View>
         )}
-
-
 
         {/* 소셜 계정 입력 모달 */}
         <Modal visible={socialModalVisible} animationType="fade" transparent>
@@ -1210,90 +1017,93 @@ const ProfileScreen = ({ navigation }) => {
                 showsVerticalScrollIndicator={true}
                 indicatorStyle="white"
               >
-                <View style={styles.stepContainer}>
-                  <OnboardingBioInput
-                    nickname={editData.nickname}
-                    bio={editData.bio}
-                    isNicknameImmutable={true} // 기존 사용자는 닉네임 변경 불가능
-                    isProfileEdit={true} // 프로필 편집 모달임을 표시
-                    onChangeNickname={text => setEditData(d => ({ ...d, nickname: text }))}
-                    onChangeBio={text => setEditData(d => ({ ...d, bio: text }))}
-                    colors={{ 
-                      TEXT: colors.TEXT, 
-                      PRIMARY: colors.PRIMARY, 
-                      CARD: colors.CARD, 
-                      TEXT_SECONDARY: colors.TEXT_SECONDARY,
-                      ERROR: colors.ERROR,
-                      SUCCESS: colors.SUCCESS
-                    }}
-                  />
-                </View>
-                
-                {/* 나이와 성별 정보 표시 (읽기 전용) */}
-                {(editData.birthDate || editData.gender) && (
-                  <View style={styles.stepContainer}>
-                    <Text style={[styles.inputLabel, styles.stepTitle]}>본인인증 정보</Text>
-                    <View style={styles.verifiedInfoContainer}>
-                      {editData.birthDate && calculateAge(editData.birthDate) && (
-                        <View style={styles.verifiedInfoRow}>
-                          <Ionicons name="checkmark-circle" size={20} color={colors.PRIMARY} />
-                          <Text style={styles.verifiedInfoText}>나이: {calculateAge(editData.birthDate)}세</Text>
-                        </View>
-                      )}
-                      {editData.gender && (
-                        <View style={styles.verifiedInfoRow}>
-                          <Ionicons name="checkmark-circle" size={20} color={colors.PRIMARY} />
-                          <Text style={styles.verifiedInfoText}>성별: {editData.gender}</Text>
-                        </View>
-                      )}
-                      <Text style={styles.verifiedInfoNote}>확인된 정보입니다</Text>
-                    </View>
+                <View style={styles.pfEditSection}>
+                  <View style={styles.pfEditLabelRow}>
+                    <Text style={styles.pfEditTitle}>한 줄 소개</Text>
+                    <Text style={styles.pfEditHint}>{(editData.bio || '').length}/30</Text>
                   </View>
-                )}
-                <View style={styles.stepContainer}>
-                  <OnboardingLevelSelector
-                    value={editData.runningProfile?.level}
-                    onChange={levelId => setEditData(d => ({ ...d, runningProfile: { ...d.runningProfile, level: levelId, pace: (RUNNING_LEVELS.find(l => l.id === levelId)?.pace || '') } }))}
-                    colors={{ TEXT: colors.TEXT, PRIMARY: colors.PRIMARY, CARD: colors.CARD, TEXT_SECONDARY: colors.TEXT_SECONDARY }}
-                    levels={RUNNING_LEVELS}
+                  <TextInput
+                    style={styles.pfEditInput}
+                    value={editData.bio}
+                    onChangeText={text => setEditData(d => ({ ...d, bio: text }))}
+                    placeholder="예: 주말 아침 반포에서 달려요"
+                    placeholderTextColor={colors.TEXT_SECONDARY}
+                    maxLength={30}
+                    returnKeyType="done"
+                  />
+                  {!!lockedInfo && (
+                    <View style={styles.pfEditLockedRow}>
+                      <Ionicons name="lock-closed-outline" size={14} color={colors.TEXT_SECONDARY} />
+                      <Text style={styles.pfEditHint}>{lockedInfo} · 바꿀 수 없는 정보예요</Text>
+                    </View>
+                  )}
+                </View>
+
+                <View style={styles.pfEditSection}>
+                  <PreferenceChipGroup
+                    title="러닝 레벨"
+                    options={RUNNING_LEVELS}
+                    selected={[editData.runningProfile?.level]}
+                    onToggle={levelId => setEditData(d => ({ ...d, runningProfile: { ...d.runningProfile, level: levelId, pace: (RUNNING_LEVELS.find(l => l.id === levelId)?.pace || '') } }))}
+                    getSub={level => level.pace.replace(' 페이스', '')}
+                    columns={3}
                   />
                 </View>
-                <View style={styles.stepContainer}>
-                  <OnboardingCourseSelector
-                    value={editData.runningProfile?.preferredCourses || []}
-                    onChange={courses => setEditData(d => ({ ...d, runningProfile: { ...d.runningProfile, preferredCourses: courses } }))}
-                    colors={{ TEXT: colors.TEXT, PRIMARY: colors.PRIMARY, CARD: colors.CARD, TEXT_SECONDARY: colors.TEXT_SECONDARY }}
+
+                <View style={styles.pfEditSection}>
+                  <PreferenceChipGroup
+                    title="주로 달리는 곳"
+                    subtitle="한강공원"
+                    options={HAN_RIVER_PARKS}
+                    selected={editData.runningProfile?.preferredCourses || []}
+                    onToggle={id => toggleEditPreference('preferredCourses', id)}
+                    getLabel={park => park.name.replace('한강공원', '')}
+                  />
+                  <View style={styles.pfEditGap} />
+                  <PreferenceChipGroup
+                    subtitle="하천"
+                    options={RIVER_SIDES}
+                    selected={editData.runningProfile?.preferredCourses || []}
+                    onToggle={id => toggleEditPreference('preferredCourses', id)}
+                    getLabel={river => river.name}
                   />
                 </View>
-                <View style={styles.stepContainer}>
-                  <OnboardingTimeSelector 
-                    value={editData.runningProfile?.preferredTimes || []}
-                    onChange={(value) => setEditData(d => ({ ...d, runningProfile: { ...d.runningProfile, preferredTimes: value } }))}
-                    colors={{ TEXT: colors.TEXT, PRIMARY: colors.PRIMARY, CARD: colors.CARD, TEXT_SECONDARY: colors.TEXT_SECONDARY }}
+
+                <View style={styles.pfEditSection}>
+                  <PreferenceChipGroup
+                    title="달리는 시간"
+                    options={TIME_OPTIONS}
+                    selected={editData.runningProfile?.preferredTimes || []}
+                    onToggle={id => toggleEditPreference('preferredTimes', id)}
+                    columns={4}
                   />
                 </View>
-                <Text style={styles.inputLabel}>러닝 스타일을 선택해주세요.</Text>
-                <Text style={styles.inputHint}>여러 개 선택 가능해요</Text>
-                <View style={{ marginBottom: 12 }}>
-                  <OnboardingStyleSelector 
-                    value={editData.runningProfile?.runningStyles || []}
-                    onChange={(value) => setEditData(d => ({ ...d, runningProfile: { ...d.runningProfile, runningStyles: value } }))}
+
+                <View style={styles.pfEditSection}>
+                  <PreferenceChipGroup
+                    title="러닝 스타일"
+                    options={RUNNING_STYLE_OPTIONS}
+                    selected={editData.runningProfile?.runningStyles || []}
+                    onToggle={id => toggleEditPreference('runningStyles', id)}
                   />
                 </View>
-                <Text style={styles.inputLabel}>선호하는 계절을 선택해주세요.</Text>
-                <Text style={styles.inputHint}>여러 개 선택 가능해요</Text>
-                <View style={{ marginBottom: 12 }}>
-                  <OnboardingSeasonSelector 
-                    value={editData.runningProfile?.favoriteSeasons || []}
-                    onChange={(value) => setEditData(d => ({ ...d, runningProfile: { ...d.runningProfile, favoriteSeasons: value } }))}
+
+                <View style={styles.pfEditSection}>
+                  <PreferenceChipGroup
+                    title="좋아하는 계절"
+                    options={SEASON_OPTIONS}
+                    selected={editData.runningProfile?.favoriteSeasons || []}
+                    onToggle={id => toggleEditPreference('favoriteSeasons', id)}
+                    columns={4}
                   />
                 </View>
-                <Text style={styles.inputLabel}>러닝 목표를 선택해주세요.</Text>
-                <Text style={styles.inputHint}>여러 개 선택 가능해요</Text>
-                <View style={{ marginBottom: 12 }}>
-                  <OnboardingGoalSelector 
-                    value={editData.runningProfile?.currentGoals || []}
-                    onChange={(value) => setEditData(d => ({ ...d, runningProfile: { ...d.runningProfile, currentGoals: value } }))}
+
+                <View style={styles.pfEditSection}>
+                  <PreferenceChipGroup
+                    title="지금 목표"
+                    options={GOAL_OPTIONS}
+                    selected={editData.runningProfile?.currentGoals || []}
+                    onToggle={id => toggleEditPreference('currentGoals', id)}
                   />
                 </View>
 
@@ -1350,6 +1160,197 @@ const ProfileScreen = ({ navigation }) => {
 };
 
 const createStyles = (colors) => StyleSheet.create({
+  // 프로필 탭 (pf*) — 스펙: design/profile-redesign/README.md
+  pfHeader: {
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    gap: 16,
+  },
+  pfHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+  },
+  pfAvatarWrap: {
+    width: 76,
+    height: 76,
+  },
+  pfAvatar: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+  },
+  pfAvatarPlaceholder: {
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    backgroundColor: colors.SURFACE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pfAvatarBadge: {
+    position: 'absolute',
+    right: -6,
+    bottom: -6,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: colors.BACKGROUND,
+    backgroundColor: colors.PRIMARY,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pfHeaderText: {
+    flex: 1,
+  },
+  pfNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  pfName: {
+    flexShrink: 1,
+    fontSize: 22,
+    color: colors.TEXT,
+    fontFamily: 'Pretendard-Bold',
+  },
+  pfLevelBadge: {
+    borderWidth: 1,
+    borderColor: colors.PRIMARY,
+    backgroundColor: colors.PRIMARY + '22',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  pfLevelBadgeText: {
+    fontSize: 12,
+    color: colors.TEXT,
+    fontFamily: 'Pretendard-Bold',
+  },
+  pfMeta: {
+    marginTop: 4,
+    fontSize: 14,
+    color: colors.TEXT_SECONDARY,
+    fontFamily: 'Pretendard-Regular',
+  },
+  pfBio: {
+    marginTop: 8,
+    fontSize: 15,
+    lineHeight: 21,
+    color: colors.TEXT_SECONDARY_STRONG,
+    fontFamily: 'Pretendard-Regular',
+  },
+  pfBioEmpty: {
+    color: colors.TEXT_SECONDARY,
+  },
+  pfActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  pfOutlineButton: {
+    height: 44,
+    maxWidth: '55%',
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    backgroundColor: colors.SURFACE,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  pfOutlineButtonGrow: {
+    flex: 1,
+    maxWidth: undefined,
+  },
+  pfOutlineButtonText: {
+    flexShrink: 1,
+    fontSize: 15,
+    color: colors.TEXT,
+    fontFamily: 'Pretendard-SemiBold',
+  },
+  pfTabs: {
+    flexDirection: 'row',
+    marginTop: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.BORDER,
+  },
+  pfTab: {
+    flex: 1,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  pfTabOn: {
+    borderBottomColor: colors.TEXT,
+  },
+  pfTabText: {
+    fontSize: 16,
+    color: colors.TEXT_SECONDARY,
+    fontFamily: 'Pretendard-Regular',
+  },
+  pfTabTextOn: {
+    color: colors.TEXT,
+    fontFamily: 'Pretendard-Bold',
+  },
+  pfTabContent: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    gap: 12,
+  },
+  pfCard: {
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    borderRadius: 16,
+    backgroundColor: colors.SURFACE,
+    padding: 18,
+  },
+  // 프로필 수정
+  pfEditSection: {
+    marginBottom: 26,
+  },
+  pfEditGap: {
+    height: 16,
+  },
+  pfEditLabelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+    marginBottom: 10,
+  },
+  pfEditTitle: {
+    fontSize: 15,
+    color: colors.TEXT,
+    fontFamily: 'Pretendard-Bold',
+  },
+  pfEditHint: {
+    flexShrink: 1,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.TEXT_SECONDARY,
+    fontFamily: 'Pretendard-Regular',
+  },
+  pfEditInput: {
+    height: 52,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    backgroundColor: colors.SURFACE,
+    color: colors.TEXT,
+    fontSize: 17,
+    paddingHorizontal: 16,
+    fontFamily: 'Pretendard-Regular',
+  },
+  pfEditLockedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+  },
+
   container: {
     flex: 1,
     backgroundColor: colors.BACKGROUND,
@@ -1370,232 +1371,6 @@ const createStyles = (colors) => StyleSheet.create({
     marginTop: 16,
     fontFamily: 'Pretendard-Regular',
   },
-  // 상단 프로필 카드 스타일
-  profileCard: {
-    backgroundColor: 'transparent', // 완전 투명
-    borderRadius: 18,
-    marginHorizontal: 0,
-    marginTop: 18, // 상단 프로필 카드만의 여백
-    marginBottom: 10, // 상단 프로필 카드만의 하단 여백
-    padding: 18,
-    shadowColor: '#000',
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  // 러닝 프로필 항목 카드 스타일
-  runningProfileCard: {
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.BORDER,
-  },
-  profileCardContentRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  profileImageWrapWithEdit: {
-    alignItems: 'center',
-    marginRight: 18,
-    justifyContent: 'flex-start',
-  },
-  profileImageWrap: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#6B7280',
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  profileImageWrapPressed: {
-    opacity: 0.8,
-    transform: [{ scale: 0.95 }],
-  },
-  profileImageEditIcon: {
-    position: 'absolute',
-    bottom: 2,
-    right: 2,
-    backgroundColor: '#6B7280',
-    borderRadius: 12,
-    width: 24,
-    height: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 2,
-    borderColor: colors.CARD,
-  },
-  profileTextCol: {
-    flex: 1,
-    flexDirection: 'column',
-    alignItems: 'flex-start',
-    justifyContent: 'flex-start',
-  },
-  profileImage: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-  },
-  profileImagePlaceholder: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#6B7280',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  profileNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-    flexWrap: 'wrap',
-  },
-  profileName: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-    marginRight: 12,
-    textAlign: 'left',
-    fontFamily: 'Pretendard-Bold',
-  },
-  levelBadgeOutline: {
-    borderWidth: 1.5,
-    borderColor: colors.PRIMARY,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 2,
-    marginRight: 8,
-  },
-  levelBadgeText: {
-    color: colors.PRIMARY,
-    fontWeight: 'bold',
-    fontSize: 16,
-    fontFamily: 'Pretendard-Bold',
-  },
-  socialAddButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 2,
-    paddingVertical: 2,
-  },
-  socialAddIcon: {
-    marginRight: 4,
-  },
-  socialAddButtonText: {
-    color: colors.PRIMARY,
-    fontSize: 12,
-    fontFamily: 'Pretendard-Medium',
-  },
-  socialHandleText: {
-    color: colors.TEXT,
-    fontSize: 12,
-    fontFamily: 'Pretendard-Regular',
-  },
-  socialAccountSlot: {
-    marginTop: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 18,
-  },
-  socialHandleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  socialHandleIcon: {
-    marginRight: 4,
-  },
-  levelSubtitleWhite: {
-    fontSize: 17,
-    color: '#fff',
-    fontFamily: 'Pretendard-Regular',
-  },
-  profileJoin: {
-    fontSize: 15,
-    color: colors.TEXT,
-    marginBottom: 8,
-    textAlign: 'left',
-    fontFamily: 'Pretendard-Regular',
-  },
-  profileInfoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-    gap: 16,
-  },
-  profileInfo: {
-    fontSize: 15,
-    color: colors.TEXT_SECONDARY,
-    fontFamily: 'Pretendard-Regular',
-  },
-  profileBio: {
-    fontSize: 17,
-    color: colors.TEXT,
-    textAlign: 'left',
-    marginBottom: 0,
-    fontWeight: 'bold',
-    fontFamily: 'Pretendard-Bold',
-  },
-  profileEditBtnMini: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: colors.TEXT,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    marginTop: 10,
-    backgroundColor: 'transparent',
-    alignSelf: 'flex-start',
-  },
-  profileEditBtnMiniActive: {
-    backgroundColor: colors.PRIMARY,
-    borderColor: colors.PRIMARY,
-  },
-  profileEditTextMini: {
-    color: colors.TEXT,
-    fontWeight: '500',
-    marginLeft: 4,
-    fontSize: 13,
-    fontFamily: 'Pretendard-Medium',
-  },
-  levelSelectBtn: {
-    borderWidth: 1,
-    borderColor: colors.PRIMARY,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginRight: 8,
-    backgroundColor: 'transparent',
-  },
-  levelSelectBtnActive: {
-    backgroundColor: colors.PRIMARY,
-    borderColor: colors.PRIMARY,
-  },
-  levelSelectText: {
-    color: colors.PRIMARY,
-    fontWeight: 'bold',
-    fontSize: 15,
-    fontFamily: 'Pretendard-Bold',
-  },
-  levelSelectTextActive: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 15,
-    fontFamily: 'Pretendard-Bold',
-  },
-  inputLabel: {
-    color: colors.TEXT,
-    fontSize: 20,
-    marginBottom: 4,
-    marginTop: 8,
-    fontFamily: 'Pretendard-Bold',
-  },
-  inputHint: {
-    color: colors.TEXT_SECONDARY,
-    fontSize: 18,
-    marginBottom: 16,
-    fontFamily: 'Pretendard-Regular',
-  },
   settingRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1613,122 +1388,6 @@ const createStyles = (colors) => StyleSheet.create({
     fontSize: 15,
     fontWeight: '500',
     fontFamily: 'Pretendard-Medium',
-  },
-  infoCard: {
-    backgroundColor: colors.CARD,
-    borderRadius: 18,
-    marginHorizontal: 0,
-    marginBottom: 18,
-    padding: 16,
-    shadowColor: '#000',
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  infoCardTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  infoCardTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-    fontFamily: 'Pretendard-Bold',
-  },
-  infoRowCol: {
-    flexDirection: 'column',
-    alignItems: 'flex-start',
-    marginBottom: 10,
-  },
-  infoLabel: {
-    fontSize: 16,
-    color: colors.TEXT_SECONDARY,
-    fontWeight: '600',
-    marginBottom: 4,
-    fontFamily: 'Pretendard-SemiBold',
-  },
-  tagRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  tagOutline: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#97DCDE',
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    marginRight: 6,
-    marginBottom: 6,
-    backgroundColor: 'transparent',
-  },
-  tagTextOutline: {
-    fontSize: 15,
-    fontWeight: '200',
-    color: colors.TEXT,
-    fontFamily: 'Pretendard-Light',
-  },
-  negativeTagOutline: {
-    borderWidth: 1,
-    borderColor: '#FF6B6B',
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    marginRight: 6,
-    marginBottom: 6,
-    backgroundColor: 'transparent',
-  },
-  negativeTagTextOutline: {
-    fontSize: 15,
-    fontWeight: '200',
-    color: '#FF6B6B',
-    fontFamily: 'Pretendard-Light',
-  },
-  specialSituationTagOutline: {
-    borderWidth: 1,
-    borderColor: '#FFA500',
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    marginRight: 6,
-    marginBottom: 6,
-    backgroundColor: 'transparent',
-  },
-  specialSituationTagTextOutline: {
-    fontSize: 15,
-    fontWeight: '200',
-    color: '#FFA500',
-    fontFamily: 'Pretendard-Light',
-  },
-  activityRowGrid: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    marginBottom: 10,
-    marginTop: 8,
-    width: '100%',
-  },
-  activityItemGrid: {
-    alignItems: 'center',
-    flex: 1,
-    marginBottom: 10,
-    minWidth: 60,
-    maxWidth: 80,
-  },
-  activityNumWhite: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    color: '#fff',
-    marginBottom: 2,
-    fontFamily: 'Pretendard-Bold',
-  },
-  activityLabel: {
-    fontSize: 15,
-    color: colors.TEXT_SECONDARY,
-    marginBottom: 2,
-    fontFamily: 'Pretendard-Regular',
   },
 
   modalOverlay: {
@@ -1847,35 +1506,6 @@ const createStyles = (colors) => StyleSheet.create({
     flex: 1,
     fontFamily: 'Pretendard-Bold',
   },
-  modalSubtitle: {
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-    textAlign: 'center',
-    marginTop: 4,
-    fontFamily: 'Pretendard-Regular',
-  },
-  input: {
-    backgroundColor: colors.BACKGROUND,
-    borderRadius: 8,
-    padding: 12,
-    color: colors.TEXT,
-    fontSize: 15,
-    marginBottom: 12,
-    fontFamily: 'Pretendard-Regular',
-  },
-  saveButton: {
-    backgroundColor: colors.PRIMARY,
-    borderRadius: 8,
-    padding: 14,
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  saveButtonText: {
-    color: '#000',
-    fontWeight: 'bold',
-    fontSize: 16,
-    fontFamily: 'Pretendard-Bold',
-  },
   cancelButton: {
     backgroundColor: colors.SURFACE,
     borderRadius: 8,
@@ -1887,203 +1517,6 @@ const createStyles = (colors) => StyleSheet.create({
     fontSize: 15,
     fontFamily: 'Pretendard-Regular',
   },
-  infoRowIconTitle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  infoLabelWhite: {
-    fontSize: 16,
-    color: '#fff',
-    fontWeight: '600',
-    fontFamily: 'Pretendard-SemiBold',
-  },
-  // 탭 네비게이션 스타일
-  tabNavigationContainer: {
-    marginTop: 2, // 액티브 탭 위 여백 조정 가능
-    marginBottom: 12, // 액티브 탭 하단 여백 통일
-  },
-  tabContainer: {
-    flexDirection: 'row',
-    backgroundColor: colors.CARD,
-    borderRadius: 18,
-    marginHorizontal: 0,
-    padding: 4,
-  },
-  tabButton: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 14,
-    marginHorizontal: 2,
-  },
-  activeTabButton: {
-    backgroundColor: colors.PRIMARY + '20',
-  },
-  tabText: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.TEXT_SECONDARY,
-    fontFamily: 'Pretendard-SemiBold',
-  },
-  activeTabText: {
-    color: colors.PRIMARY,
-    fontWeight: 'bold',
-    fontFamily: 'Pretendard-Bold',
-  },
-  tabContent: {
-    // marginBottom 제거하여 tabNavigationContainer의 marginBottom으로 통일
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  cardTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-    marginLeft: 8,
-    fontFamily: 'Pretendard-Bold',
-  },
-  noTagsText: {
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-    fontStyle: 'italic',
-    fontFamily: 'Pretendard-Regular',
-  },
-  tagCountText: {
-    fontSize: 12,
-    color: colors.TEXT_SECONDARY,
-    marginLeft: 4,
-    fontFamily: 'Pretendard-Regular',
-  },
-  tagCountBadge: {
-    fontSize: 10,
-    color: colors.PRIMARY,
-    backgroundColor: colors.PRIMARY + '20',
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-    borderRadius: 6,
-    marginLeft: 4,
-    fontWeight: 'bold',
-    fontFamily: 'Pretendard-Bold',
-  },
-  // 매너거리 카드 스타일
-  mannerDistanceCard: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.BORDER,
-  },
-
-  // 매너 태그 카드 전용 스타일 (불투명)
-  mannerTagsCard: {
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.BORDER,
-  },
-  // 통계 카드 스타일
-  statsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-  },
-  statCard: {
-    width: '49%',
-    backgroundColor: colors.CARD,
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 4,
-  },
-  statCardContent: {
-    flexDirection: 'row', // 가로 배치
-    alignItems: 'center', // 세로 중앙 정렬
-    justifyContent: 'flex-start', // 왼쪽 정렬
-    marginBottom: 8, // 레이블과의 여백
-  },
-  statIconContainer: {
-    marginRight: 8, // 아이콘과 수치 사이 여백
-  },
-  statNumber: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: colors.PRIMARY,
-    marginBottom: 4,
-    fontFamily: 'Pretendard-Bold',
-  },
-  statNumberWhite: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-    marginBottom: 4,
-    fontFamily: 'Pretendard-Bold',
-  },
-  statLabel: {
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-    fontFamily: 'Pretendard-Regular',
-    textAlign: 'left',
-  },
-  progressBarContainer: {
-    width: '100%',
-    marginTop: 8,
-  },
-  progressBar: {
-    height: 4,
-    backgroundColor: colors.TEXT_SECONDARY + '30',
-    borderRadius: 2,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    backgroundColor: '#FF0073',
-    borderRadius: 2,
-  },
-  activityNumPrimary: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    color: colors.PRIMARY,
-    marginBottom: 2,
-    fontFamily: 'Pretendard-Bold',
-  },
-  stepTitle: {
-    fontWeight: 'bold',
-    marginBottom: 8,
-    fontFamily: 'Pretendard-Bold',
-  },
-  stepContainer: {
-    marginBottom: 18,
-  },
-  verifiedInfoContainer: {
-    backgroundColor: colors.BACKGROUND,
-    borderRadius: 8,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: colors.PRIMARY,
-  },
-  verifiedInfoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  verifiedInfoText: {
-    color: colors.TEXT,
-    fontSize: 15,
-    marginLeft: 8,
-    fontFamily: 'Pretendard-Regular',
-  },
-  verifiedInfoNote: {
-    color: colors.TEXT_SECONDARY,
-    fontSize: 13,
-    fontStyle: 'italic',
-    marginTop: 4,
-    fontFamily: 'Pretendard-Regular',
-  },
-
 });
 
 export default ProfileScreen; 
