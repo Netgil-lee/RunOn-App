@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -9,47 +9,42 @@ import {
   TextInput,
   Image,
   Alert,
-  Modal,
-  Dimensions,
-  Platform,
-  Keyboard,
-  KeyboardAvoidingView,
+  ActivityIndicator,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { useAuth } from '../contexts/AuthContext';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import firestoreService from '../services/firestoreService';
-import OnboardingTimeSelector from '../components/OnboardingTimeSelector';
-import OnboardingStyleSelector from '../components/OnboardingStyleSelector';
-import OnboardingSeasonSelector from '../components/OnboardingSeasonSelector';
-import OnboardingGoalSelector from '../components/OnboardingGoalSelector';
 import OnboardingBioInput from '../components/OnboardingBioInput';
 import {
   HAN_RIVER_PARKS,
   RIVER_SIDES,
-  RUNNING_LEVELS
+  RUNNING_LEVELS,
+  TIME_OPTIONS,
+  RUNNING_STYLE_OPTIONS,
+  SEASON_OPTIONS,
+  GOAL_OPTIONS,
 } from '../constants/onboardingOptions';
-import OnboardingLevelSelector from '../components/OnboardingLevelSelector';
-import OnboardingCourseSelector from '../components/OnboardingCourseSelector';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  ONBOARDING_STEP_COUNT,
+  calculateAge,
+  canProceedOnboardingStep,
+} from '../utils/onboardingSteps';
 import { useTheme } from '../contexts/ThemeContext';
 
-const { width: screenWidth } = Dimensions.get('window');
+// 스펙: design/onboarding-redesign/README.md
+const STEPS = Array.from({ length: ONBOARDING_STEP_COUNT }, (_, i) => i + 1);
+const shortParkName = (name) => name.replace('한강공원', '');
 
-const OnboardingScreen = ({ onComplete, navigation, route }) => {
+const OnboardingScreen = ({ navigation }) => {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
-  const isFromSignup = route?.params?.isFromSignup || false;
-
   const [currentStep, setCurrentStep] = useState(1);
+  const [isBusy, setIsBusy] = useState(false);
   const scrollViewRef = useRef(null);
-  const bioInputRef = useRef(null);
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const [showWelcome, setShowWelcome] = useState(false);
 
-  // 폼 데이터 상태
+  // completeOnboarding(AuthContext)이 이 모양 그대로 Firestore에 올린다
   const [formData, setFormData] = useState({
     profileImage: null,
     nickname: '',
@@ -62,73 +57,18 @@ const OnboardingScreen = ({ onComplete, navigation, route }) => {
     preferredTimes: [],
     runningStyles: [],
     favoriteSeasons: [],
-    currentGoals: [], // 단일 선택에서 배열로 변경
-
+    currentGoals: [],
   });
 
-  const { user, updateUserProfile, setOnboardingCompleted, completeOnboarding } = useAuth();
+  const setField = (key, value) => setFormData((prev) => ({ ...prev, [key]: value }));
+  const toggleIn = (key, id) =>
+    setFormData((prev) => ({
+      ...prev,
+      [key]: prev[key].includes(id) ? prev[key].filter((x) => x !== id) : [...prev[key], id],
+    }));
 
-  // 개발용 로그아웃 기능
-  const handleDevLogout = async () => {
-    try {
-      const { logout } = useAuth();
-      await logout();
-      if (__DEV__) {
-      console.log('🧪 개발용 로그아웃 완료');
-    }
-    } catch (error) {
-      console.error('로그아웃 실패:', error);
-    }
-  };
-
-  // 키보드 이벤트 리스너 추가
-  useEffect(() => {
-    const keyboardDidShow = Keyboard.addListener('keyboardDidShow', (event) => {
-      setKeyboardVisible(true);
-
-      // 키보드가 나타나면 입력칸이 가려지지 않도록 스크롤
-      if (scrollViewRef.current && currentStep === 1) {
-        setTimeout(() => {
-          if (scrollViewRef.current) {
-            scrollViewRef.current.scrollTo({
-              y: 300, // 더 아래로 스크롤하여 입력칸이 키보드 위에 위치하도록
-              animated: true,
-            });
-          }
-        }, 100);
-      }
-    });
-
-    const keyboardDidHide = Keyboard.addListener('keyboardDidHide', () => {
-      setKeyboardVisible(false);
-      // 키보드가 사라지면 맨 위로 스크롤
-      if (scrollViewRef.current) {
-        setTimeout(() => {
-          if (scrollViewRef.current) {
-            scrollViewRef.current.scrollTo({
-              y: 0,
-              animated: true,
-            });
-          }
-        }, 100);
-      }
-    });
-
-    return () => {
-      keyboardDidShow.remove();
-      keyboardDidHide.remove();
-    };
-  }, [currentStep]);
-
-  // formData 변경 시 canProceed 상태 로깅 (성능 최적화)
-  useEffect(() => {
-    if (__DEV__) {
-      console.log('✅ canProceed 결과:', canProceed);
-    }
-  }, [canProceed]);
-
-
-
+  const canProceed = canProceedOnboardingStep(currentStep, formData);
+  const age = calculateAge(formData.birthDate);
 
   // 프로필 이미지 선택
   const pickImage = async () => {
@@ -147,10 +87,7 @@ const OnboardingScreen = ({ onComplete, navigation, route }) => {
     });
 
     if (!result.canceled) {
-      setFormData(prev => ({
-        ...prev,
-        profileImage: result.assets[0].uri
-      }));
+      setField('profileImage', result.assets[0].uri);
     }
   };
 
@@ -170,527 +107,329 @@ const OnboardingScreen = ({ onComplete, navigation, route }) => {
     });
 
     if (!result.canceled) {
-      setFormData(prev => ({
-        ...prev,
-        profileImage: result.assets[0].uri
-      }));
+      setField('profileImage', result.assets[0].uri);
     }
   };
 
-  // 이미지 선택 모달
   const showImagePicker = () => {
-    Alert.alert(
-      '프로필 사진 선택',
-      '어떤 방법으로 사진을 선택하시겠어요?',
-      [
-        { text: '취소', style: 'cancel' },
-        { text: '갤러리', onPress: pickImage },
-        { text: '카메라', onPress: takePhoto },
-      ]
-    );
+    Alert.alert('프로필 사진 선택', '어떤 방법으로 사진을 선택하시겠어요?', [
+      { text: '취소', style: 'cancel' },
+      { text: '갤러리', onPress: pickImage },
+      { text: '카메라', onPress: takePhoto },
+    ]);
   };
 
-  // 다음 단계로 이동
-  const handleNext = () => {
-    if (canProceed) {
-      setCurrentStep(prev => prev + 1);
-      if (scrollViewRef.current) {
-        scrollViewRef.current.scrollTo({ y: 0, animated: true });
-      }
-    }
+  const goToStep = (step) => {
+    setCurrentStep(step);
+    scrollViewRef.current?.scrollTo({ y: 0, animated: false });
   };
 
-  // 이전 단계로 이동
-  const handleBack = () => {
-    if (currentStep > 1) {
-      setCurrentStep(prev => prev - 1);
-      if (scrollViewRef.current) {
-        scrollViewRef.current.scrollTo({ y: 0, animated: true });
-      }
+  // 닉네임이 이미 쓰이고 있으면 알리고 false
+  const confirmNicknameAvailable = async () => {
+    const result = await firestoreService.checkNicknameAvailability(formData.nickname.trim());
+    if (!result.available) {
+      Alert.alert('닉네임 중복', result.reason || '이미 사용 중인 닉네임입니다.');
     }
+    return result.available;
   };
 
-  // 주민등록번호 6자리를 나이로 계산하는 함수
-  const calculateAge = (birthDate) => {
-    if (!birthDate || birthDate.length !== 6) {
-      // 6자리가 아닐 때는 로그 출력하지 않음 (입력 중이므로 정상)
-      return null;
-    }
+  const handleNext = async () => {
+    if (!canProceed || isBusy) return;
 
+    setIsBusy(true);
     try {
-      const year = parseInt(birthDate.substring(0, 2));
-      const month = parseInt(birthDate.substring(2, 4));
-      const day = parseInt(birthDate.substring(4, 6));
-
-      // 2000년 기준으로 년도 판단 (00-99는 2000년대로, 그 외는 1900년대로)
-      // 한국 주민등록번호 기준: 실제 나이 계산을 위한 보정
-      let fullYear;
-      const currentYear = new Date().getFullYear();
-      const currentYearLastTwo = currentYear % 100; // 2024 → 24
-
-      // 간단한 규칙: 00-24는 2000년대, 25-99는 1900년대
-      if (year >= 0 && year <= currentYearLastTwo) {
-        // 00-24: 2000년대로 처리 (2000-2024)
-        fullYear = 2000 + year;
-      } else {
-        // 25-99: 1900년대로 처리 (1925-1999)
-        fullYear = 1900 + year;
+      if (currentStep === 1) {
+        // 중복 닉네임을 마지막 단계가 아니라 여기서 걸러 낸다
+        if (!(await confirmNicknameAvailable())) return;
       }
 
-      // console.log(`🔍 나이 계산: ${birthDate} → ${year}년 → ${fullYear}년`);
-
-      const birth = new Date(fullYear, month - 1, day);
-      const today = new Date();
-
-      let age = today.getFullYear() - birth.getFullYear();
-      const monthDiff = today.getMonth() - birth.getMonth();
-
-      if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
-        age--;
-      }
-
-      // console.log(`🎂 나이 계산 결과: ${fullYear}년 ${month}월 ${day}일 → ${age}세`);
-      return age;
-    } catch (error) {
-      console.error('❌ 나이 계산 오류:', error);
-      return null;
-    }
-  };
-
-  // 주민등록번호 6자리 유효성 검사
-  const isValidBirthDate = (birthDate) => {
-    if (!birthDate || birthDate.length !== 6) {
-      // 6자리가 아닐 때는 로그 출력하지 않음 (입력 중이므로 정상)
-      return false;
-    }
-
-    try {
-      const year = parseInt(birthDate.substring(0, 2));
-      const month = parseInt(birthDate.substring(2, 4));
-      const day = parseInt(birthDate.substring(4, 6));
-
-      // console.log('🔍 생년월일 파싱:', { birthDate, year, month, day });
-
-      // 월과 일 유효성 검사
-      if (month < 1 || month > 12) {
-        console.log('❌ 월 유효성 검사 실패:', month);
-        return false;
-      }
-      if (day < 1 || day > 31) {
-        console.log('❌ 일 유효성 검사 실패:', day);
-        return false;
-      }
-
-      // 한국 주민등록번호 기준: 실제 나이 계산을 위한 보정
-      let fullYear;
-      const currentYear = new Date().getFullYear();
-      const currentYearLastTwo = currentYear % 100; // 2024 → 24
-
-      // 간단한 규칙: 00-24는 2000년대, 25-99는 1900년대
-      if (year >= 0 && year <= currentYearLastTwo) {
-        // 00-24: 2000년대로 처리 (2000-2024)
-        fullYear = 2000 + year;
-      } else {
-        // 25-99: 1900년대로 처리 (1925-1999)
-        fullYear = 1900 + year;
-      }
-
-      // console.log('🔍 년도 계산:', { year, currentYear, currentYearLastTwo, fullYear });
-
-      // 현재 년도보다 미래인지 확인
-      if (fullYear > new Date().getFullYear()) {
-        console.log('❌ 미래 년도:', fullYear);
-        return false;
-      }
-
-      // 실제 날짜인지 확인
-      const date = new Date(fullYear, month - 1, day);
-      const isValidDate = date.getFullYear() === fullYear &&
-                          date.getMonth() === month - 1 &&
-                          date.getDate() === day;
-
-      // console.log('🔍 날짜 유효성:', { fullYear, month, day, date, isValidDate });
-
-      return isValidDate;
-    } catch (error) {
-      console.error('❌ 생년월일 유효성 검사 오류:', error);
-      return false;
-    }
-  };
-
-  // 진행 가능 여부 확인 (useMemo로 최적화)
-  const canProceed = useMemo(() => {
-    switch (currentStep) {
-      case 1:
-        const nicknameValid = formData.nickname.trim().length > 0;
-        const genderValid = formData.gender !== '';
-        const birthDateValid = isValidBirthDate(formData.birthDate);
-
-        // 성능 최적화를 위해 로그 제거
-        // console.log('🔍 1단계 검증:', {
-        //   nickname: formData.nickname,
-        //   nicknameValid,
-        //   gender: formData.gender,
-        //   genderValid,
-        //   birthDate: formData.birthDate,
-        //   birthDateValid,
-        //   canProceed: nicknameValid && genderValid && birthDateValid
-        // });
-
-        return nicknameValid && genderValid && birthDateValid;
-      case 2:
-        return formData.runningLevel !== '';
-      case 3:
-        return formData.preferredCourses.length > 0;
-      case 4:
-        return formData.preferredTimes.length > 0;
-      case 5:
-        return formData.runningStyles.length > 0;
-      case 6:
-        return formData.favoriteSeasons.length > 0;
-      case 7:
-        console.log('🔍 7단계 검증 - currentGoals:', formData.currentGoals, 'length:', formData.currentGoals.length);
-        return formData.currentGoals.length > 0;
-      default:
-        return false;
-    }
-  }, [currentStep, formData.nickname, formData.gender, formData.birthDate, formData.runningLevel, formData.preferredCourses, formData.preferredTimes, formData.runningStyles, formData.favoriteSeasons, formData.currentGoals]);
-
-  // 온보딩 완료
-  const handleComplete = async () => {
-    // 닉네임 최종 검증
-    if (!formData.nickname || formData.nickname.trim().length < 2) {
-      Alert.alert('닉네임 오류', '닉네임을 2자 이상 입력해주세요.');
-      return;
-    }
-
-    try {
-      // 닉네임 중복 최종 체크
-      const nicknameCheck = await firestoreService.checkNicknameAvailability(formData.nickname.trim());
-      if (!nicknameCheck.available) {
-        Alert.alert('닉네임 중복', nicknameCheck.reason || '이미 사용 중인 닉네임입니다.');
+      if (currentStep < ONBOARDING_STEP_COUNT) {
+        goToStep(currentStep + 1);
         return;
       }
 
-      // 온보딩 데이터를 AsyncStorage에 저장 (AppIntroScreen에서 사용할 수 있도록)
-      const onboardingData = {
-        timestamp: new Date().toISOString(),
-        step: 7,
-        formData: formData,
-        currentGoals: formData.currentGoals,
-        canProceed: canProceed, // 이미 값이므로 함수 호출 불필요
-        message: 'handleComplete 함수 실행됨'
-      };
+      // 마지막 단계: 그 사이 다른 사람이 같은 닉네임을 썼을 수 있어 한 번 더 확인
+      if (currentStep !== 1 && !(await confirmNicknameAvailable())) {
+        goToStep(1);
+        return;
+      }
 
-      // 온보딩 데이터를 저장 (completeOnboarding에서 Firestore에 업로드할 수 있도록)
+      // 권한 확인 화면(AppIntro)의 completeOnboarding이 읽어 Firestore에 올린다
       await AsyncStorage.setItem('onboarding_form_data', JSON.stringify(formData));
-      await AsyncStorage.setItem('onboarding_debug_log', JSON.stringify(onboardingData));
-
-      console.log('🚀 온보딩 완료 버튼 클릭됨');
-      console.log('📊 현재 formData:', formData);
-      console.log('🎯 선택된 목표들:', formData.currentGoals);
-      console.log('✅ 진행 가능 여부:', canProceed);
-      console.log('💾 온보딩 데이터 AsyncStorage 저장 완료');
-
-      setShowWelcome(true);
-
-      // 지연 시간을 단축하고 더 안정적인 네비게이션 사용
-      setTimeout(() => {
-        console.log('🚀 AppIntroScreen으로 네비게이션 시작');
-        console.log('🧭 네비게이션 객체:', navigation);
-        console.log('🧭 사용 가능한 라우트:', navigation.getState()?.routes?.map(r => r.name) || []);
-
-        try {
-          // navigate 대신 replace 사용으로 더 안정적인 화면 전환
-          navigation.replace('AppIntro');
-          console.log('✅ AppIntro 네비게이션 성공');
-        } catch (error) {
-          console.error('❌ AppIntro 네비게이션 실패:', error);
-          // 네비게이션 실패 시 대안 처리 - 더 구체적인 에러 메시지
-          Alert.alert(
-            '화면 전환 오류',
-            '앱 인트로 화면으로 이동할 수 없습니다. 앱을 다시 시작해주세요.',
-            [{ text: '확인' }]
-          );
-        }
-      }, 800); // 지연 시간을 1.5초에서 0.8초로 단축
+      navigation.replace('AppIntro', { nickname: formData.nickname.trim() });
     } catch (error) {
-      console.error('디버깅 정보 저장 실패:', error);
+      console.error('온보딩 진행 실패:', error);
+      Alert.alert('잠시 후 다시 시도해 주세요', '인터넷 연결을 확인한 뒤 다시 눌러 주세요.');
+    } finally {
+      setIsBusy(false);
     }
   };
 
-  // 배열 토글 헬퍼 함수
-  const toggleArrayItem = (array, item) => {
-    if (array.includes(item)) {
-      return array.filter(i => i !== item);
-    } else {
-      return [...array, item];
-    }
-  };
+  const renderChip = (label, selected, onPress, extraStyle, sub) => (
+    <TouchableOpacity
+      key={label}
+      style={[styles.chip, selected && styles.chipOn, extraStyle]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+    >
+      {selected && !sub && <Ionicons name="checkmark" size={16} color={colors.TEXT} />}
+      <Text style={[styles.chipText, selected && styles.chipTextOn]}>{label}</Text>
+      {sub ? <Text style={styles.chipSub}>{sub}</Text> : null}
+    </TouchableOpacity>
+  );
 
-  // 진행률 계산
-  const progress = (currentStep / 7) * 100;
+  const renderChipGroup = (title, options, key, getLabel = (o) => o.title) => (
+    <View>
+      <Text style={styles.groupTitle}>{title}</Text>
+      <View style={styles.chipWrap}>
+        {options.map((o) =>
+          renderChip(getLabel(o), formData[key].includes(o.id), () => toggleIn(key, o.id))
+        )}
+      </View>
+    </View>
+  );
 
   // 1단계: 기본 정보
   const renderStep1 = () => (
-    <View style={styles.stepContainer}>
-      <Text style={styles.stepTitle}>반가워요! 🎉</Text>
-      <Text style={styles.stepSubtitle}>기본 정보를 입력해주세요</Text>
-
-      {/* 프로필 사진 */}
-      <View style={styles.profileImageSection}>
-        <TouchableOpacity style={styles.profileImageButton} onPress={showImagePicker}>
-          {formData.profileImage ? (
-            <Image source={{ uri: formData.profileImage }} style={styles.profileImage} />
-          ) : (
-            <View style={styles.profileImagePlaceholder}>
-              <Ionicons name="camera" size={32} color={colors.TEXT_SECONDARY} />
-              <Text style={styles.profileImageText}>프로필 사진</Text>
-            </View>
-          )}
-        </TouchableOpacity>
-        <Text style={styles.profileImageHint}>프로필 사진을 추가해보세요 (선택사항)</Text>
+    <View style={styles.step}>
+      <View>
+        <Text style={styles.title}>어떻게 불러 드릴까요?</Text>
+        <Text style={styles.subtitle}>모임에서 다른 러너에게 보이는 정보예요.</Text>
       </View>
 
-      {/* 성별 선택 */}
-      <View style={styles.inputSection}>
-        <Text style={[styles.inputLabel, { fontSize: 20 }]}>성별 *</Text>
-        <View style={styles.genderContainer}>
-          <TouchableOpacity
-            style={[
-              styles.genderButton,
-              formData.gender === 'male' && styles.genderButtonActive
-            ]}
-            onPress={() => {
-              setFormData(prev => ({ ...prev, gender: 'male' }));
-            }}
-          >
-            <Ionicons
-              name="male"
-              size={20}
-              color={formData.gender === 'male' ? colors.TEXT : colors.TEXT_SECONDARY}
-            />
-            <Text style={[
-              styles.genderText,
-              formData.gender === 'male' && styles.genderTextActive
-            ]}>남성</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[
-              styles.genderButton,
-              formData.gender === 'female' && styles.genderButtonActive
-            ]}
-            onPress={() => {
-              setFormData(prev => ({ ...prev, gender: 'female' }));
-            }}
-          >
-            <Ionicons
-              name="female"
-              size={20}
-              color={formData.gender === 'female' ? colors.TEXT : colors.TEXT_SECONDARY}
-            />
-            <Text style={[
-              styles.genderText,
-              formData.gender === 'female' && styles.genderTextActive
-            ]}>여성</Text>
-          </TouchableOpacity>
+      <View style={styles.photoRow}>
+        <TouchableOpacity
+          style={styles.photoButton}
+          onPress={showImagePicker}
+          accessibilityRole="button"
+          accessibilityLabel="프로필 사진 추가 (선택)"
+        >
+          {formData.profileImage ? (
+            <Image source={{ uri: formData.profileImage }} style={styles.photo} />
+          ) : (
+            <Ionicons name="camera-outline" size={26} color={colors.TEXT_SECONDARY} />
+          )}
+        </TouchableOpacity>
+        <View style={styles.photoTextBox}>
+          <Text style={styles.photoTitle}>프로필 사진</Text>
+          <Text style={styles.hint}>선택 사항이에요. 나중에 추가해도 돼요.</Text>
         </View>
       </View>
 
-      {/* 생년월일 입력 */}
-      <View style={styles.inputSection}>
-        <Text style={[styles.inputLabel, { fontSize: 20 }]}>생년월일 *</Text>
-        <Text style={styles.inputHint}>주민등록번호 앞 6자리를 입력해주세요</Text>
-        <TextInput
-          style={styles.birthDateInput}
-          value={formData.birthDate}
-          onChangeText={(text) => {
-            // 숫자만 입력받고 최대 6자리로 제한
-            const cleaned = text.replace(/[^0-9]/g, '');
-            const formatted = cleaned.slice(0, 6);
-
-            setFormData(prev => ({ ...prev, birthDate: formatted }));
+      <View>
+        <View style={styles.labelRow}>
+          <Text style={styles.label}>닉네임</Text>
+          <Text style={styles.hint}>{formData.nickname.length}/8</Text>
+        </View>
+        <OnboardingBioInput
+          nicknameOnly
+          inputStyle={styles.nicknameInput}
+          nickname={formData.nickname}
+          onChangeNickname={(nickname) => setField('nickname', nickname)}
+          colors={{
+            TEXT: colors.TEXT,
+            PRIMARY: colors.PRIMARY,
+            CARD: colors.CARD,
+            TEXT_SECONDARY: colors.TEXT_SECONDARY,
+            ERROR: colors.ERROR,
+            SUCCESS: colors.SUCCESS,
           }}
-          placeholder="YYMMDD (예: 920101)"
-          placeholderTextColor={colors.TEXT_SECONDARY}
-          keyboardType="numeric"
-          maxLength={6}
         />
-        {formData.birthDate.length === 6 && calculateAge(formData.birthDate) && (
-          <Text style={styles.ageText}>만 {calculateAge(formData.birthDate)}세</Text>
-        )}
       </View>
 
-      {/* 닉네임/자기소개 입력 */}
-      <OnboardingBioInput
-        nickname={formData.nickname}
-        bio={formData.bio}
-        isNicknameImmutable={false} // 온보딩에서는 닉네임 입력 가능
-        onChangeNickname={nickname => {
-          setFormData(prev => ({ ...prev, nickname }));
-        }}
-        onChangeBio={bio => setFormData(prev => ({ ...prev, bio }))}
-        colors={{
-          TEXT: colors.TEXT,
-          PRIMARY: colors.PRIMARY,
-          CARD: colors.CARD,
-          TEXT_SECONDARY: colors.TEXT_SECONDARY,
-          ERROR: colors.ERROR,
-          SUCCESS: colors.SUCCESS
-        }}
-      />
+      <View>
+        <Text style={styles.label}>성별</Text>
+        <View style={styles.row}>
+          {renderChip('남성', formData.gender === 'male', () => setField('gender', 'male'), styles.genderChip)}
+          {renderChip('여성', formData.gender === 'female', () => setField('gender', 'female'), styles.genderChip)}
+        </View>
+      </View>
+
+      <View>
+        <Text style={styles.label}>생년월일</Text>
+        <View style={styles.birthRow}>
+          <TextInput
+            style={[styles.input, styles.birthInput]}
+            value={formData.birthDate}
+            onChangeText={(text) => setField('birthDate', text.replace(/[^0-9]/g, '').slice(0, 6))}
+            placeholder="920101"
+            placeholderTextColor={colors.TEXT_SECONDARY}
+            keyboardType="number-pad"
+            maxLength={6}
+          />
+          {age !== null && <Text style={styles.ageText}>만 {age}세</Text>}
+        </View>
+        <Text style={[styles.hint, styles.hintBelow]}>숫자 6자리 (예: 920101)</Text>
+      </View>
+
+      <View>
+        <View style={styles.labelRow}>
+          <Text style={styles.label}>한 줄 소개 (선택)</Text>
+          <Text style={styles.hint}>{formData.bio.length}/30</Text>
+        </View>
+        <TextInput
+          style={styles.input}
+          value={formData.bio}
+          onChangeText={(bio) => setField('bio', bio)}
+          placeholder="예: 주말 아침 반포에서 달려요"
+          placeholderTextColor={colors.TEXT_SECONDARY}
+          maxLength={30}
+          returnKeyType="done"
+        />
+      </View>
     </View>
   );
 
   // 2단계: 러닝 레벨
   const renderStep2 = () => (
-    <OnboardingLevelSelector
-      value={formData.runningLevel}
-      onChange={levelId => setFormData(prev => ({ ...prev, runningLevel: levelId, averagePace: (RUNNING_LEVELS.find(l => l.id === levelId)?.pace || '') }))}
-      colors={{ TEXT: colors.TEXT, PRIMARY: colors.PRIMARY, CARD: colors.CARD, TEXT_SECONDARY: colors.TEXT_SECONDARY }}
-      levels={RUNNING_LEVELS}
-    />
-  );
-
-  // 3단계: 선호 코스
-  const renderStep3 = () => (
-    <OnboardingCourseSelector
-      value={formData.preferredCourses}
-      onChange={courses => setFormData(prev => ({ ...prev, preferredCourses: courses }))}
-      colors={{ TEXT: colors.TEXT, PRIMARY: colors.PRIMARY, CARD: colors.CARD, TEXT_SECONDARY: colors.TEXT_SECONDARY }}
-    />
-  );
-
-  // 4단계: 선호 시간
-  const renderStep4 = () => (
-    <OnboardingTimeSelector
-      value={formData.preferredTimes}
-      onChange={(value) => setFormData(prev => ({ ...prev, preferredTimes: value }))}
-      colors={{ TEXT: colors.TEXT, PRIMARY: colors.PRIMARY, CARD: colors.CARD, TEXT_SECONDARY: colors.TEXT_SECONDARY }}
-    />
-  );
-
-  // 5단계: 러닝 스타일
-  const renderStep5 = () => (
-    <View style={styles.stepContainer}>
-      <OnboardingStyleSelector
-        value={formData.runningStyles}
-        onChange={(value) => setFormData(prev => ({ ...prev, runningStyles: value }))}
-      />
-    </View>
-  );
-
-  // 6단계: 선호 계절
-  const renderStep6 = () => (
-    <View style={styles.stepContainer}>
-      <OnboardingSeasonSelector
-        value={formData.favoriteSeasons}
-        onChange={(value) => setFormData(prev => ({ ...prev, favoriteSeasons: value }))}
-      />
-    </View>
-  );
-
-  // 7단계: 현재 목표
-  const renderStep7 = () => (
-    <View style={styles.stepContainer}>
-      <OnboardingGoalSelector
-        value={formData.currentGoals}
-        onChange={(value) => setFormData(prev => ({ ...prev, currentGoals: value }))}
-      />
-    </View>
-  );
-
-  if (showWelcome) {
-    return (
-      <View style={styles.welcomeContainer}>
-        <Text style={styles.welcomeEmoji}>🎉</Text>
-        <Text style={styles.welcomeTitle}>환영합니다!</Text>
-                        <Text style={styles.welcomeSubtitle}>RunOn과 함께 러닝을 시작해보세요.</Text>
+    <View style={styles.step}>
+      <View>
+        <Text style={styles.title}>평소 어느 정도로{'\n'}달리세요?</Text>
+        <Text style={styles.subtitle}>주간 목표 거리의 기본값으로 쓰여요.</Text>
       </View>
-    );
-  }
+      <View style={styles.levelList}>
+        {RUNNING_LEVELS.map((level) => {
+          const selected = formData.runningLevel === level.id;
+          return (
+            <TouchableOpacity
+              key={level.id}
+              style={[styles.levelCard, selected && styles.levelCardOn]}
+              onPress={() =>
+                setFormData((prev) => ({ ...prev, runningLevel: level.id, averagePace: level.pace }))
+              }
+              accessibilityRole="radio"
+              accessibilityState={{ selected }}
+            >
+              <Ionicons
+                name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+                size={24}
+                color={selected ? colors.TEXT : colors.TEXT_SECONDARY}
+              />
+              <View style={styles.levelBody}>
+                <View style={styles.levelHead}>
+                  <Text style={styles.levelTitle}>{level.title}</Text>
+                  <Text style={styles.levelPace}>{level.pace}</Text>
+                </View>
+                <Text style={styles.levelDescription}>{level.description.replace('\n', ' ')}</Text>
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+
+  // 3단계: 주로 달리는 곳
+  const renderStep3 = () => (
+    <View style={styles.step}>
+      <View>
+        <Text style={styles.title}>주로 어디서 달리세요?</Text>
+        <Text style={styles.subtitle}>여러 곳을 골라도 돼요.</Text>
+      </View>
+      {renderChipGroup(
+        '많이 찾는 한강공원',
+        HAN_RIVER_PARKS.filter((p) => p.popular),
+        'preferredCourses',
+        (p) => shortParkName(p.name)
+      )}
+      {renderChipGroup(
+        '다른 한강공원',
+        HAN_RIVER_PARKS.filter((p) => !p.popular),
+        'preferredCourses',
+        (p) => shortParkName(p.name)
+      )}
+      {renderChipGroup('하천', RIVER_SIDES, 'preferredCourses', (r) => r.name)}
+    </View>
+  );
+
+  // 4단계: 러닝 취향 (시간·스타일·계절·목표)
+  const renderStep4 = () => (
+    <View style={styles.step}>
+      <View>
+        <Text style={styles.title}>러닝 취향을 알려 주세요</Text>
+        <Text style={styles.subtitle}>항목마다 하나 이상 골라 주세요.</Text>
+      </View>
+      <View>
+        <Text style={styles.groupTitle}>달리는 시간</Text>
+        <View style={styles.chipWrap}>
+          {TIME_OPTIONS.map((o) =>
+            renderChip(
+              o.title,
+              formData.preferredTimes.includes(o.id),
+              () => toggleIn('preferredTimes', o.id),
+              styles.timeChip,
+              o.time.replace('-', '~')
+            )
+          )}
+        </View>
+      </View>
+      {renderChipGroup('러닝 스타일', RUNNING_STYLE_OPTIONS, 'runningStyles')}
+      {renderChipGroup('좋아하는 계절', SEASON_OPTIONS, 'favoriteSeasons')}
+      {renderChipGroup('지금 목표', GOAL_OPTIONS, 'currentGoals')}
+    </View>
+  );
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* 헤더 */}
       <View style={styles.header}>
-        <View style={styles.headerTop}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={handleBack}
-            disabled={currentStep === 1}
-          >
-            <Ionicons
-              name="chevron-back"
-              size={24}
-              color={currentStep === 1 ? colors.TEXT_SECONDARY : colors.TEXT}
-            />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>프로필 설정</Text>
-          <View style={styles.headerRight}>
-            <Text style={styles.stepIndicator}>{currentStep}/7</Text>
-          </View>
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => goToStep(currentStep - 1)}
+          disabled={currentStep === 1 || isBusy}
+          accessibilityRole="button"
+          accessibilityLabel="이전 단계"
+        >
+          <Ionicons
+            name="chevron-back"
+            size={24}
+            color={currentStep === 1 ? colors.BORDER : colors.TEXT}
+          />
+        </TouchableOpacity>
+        <View
+          style={styles.progress}
+          accessible
+          accessibilityLabel={`${ONBOARDING_STEP_COUNT}단계 중 ${currentStep}단계`}
+        >
+          {STEPS.map((step) => (
+            <View key={step} style={[styles.segment, step <= currentStep && styles.segmentOn]} />
+          ))}
         </View>
-
-        {/* 진행률 바 */}
-        <View style={styles.progressContainer}>
-          <View style={styles.progressBackground}>
-            <LinearGradient
-              colors={[colors.PRIMARY, '#66FAFF']}
-              style={[styles.progressBar, { width: `${progress}%` }]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-            />
-          </View>
-        </View>
+        <Text style={styles.stepCount}>
+          {currentStep}/{ONBOARDING_STEP_COUNT}
+        </Text>
       </View>
 
-      {/* 콘텐츠 */}
-      <KeyboardAvoidingView
-        style={styles.keyboardAvoidingView}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
+      <ScrollView
+        ref={scrollViewRef}
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+        automaticallyAdjustKeyboardInsets
       >
-        <ScrollView
-          ref={scrollViewRef}
-          style={styles.scrollView}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-        >
-          {currentStep === 1 && renderStep1()}
-          {currentStep === 2 && renderStep2()}
-          {currentStep === 3 && renderStep3()}
-          {currentStep === 4 && renderStep4()}
-          {currentStep === 5 && renderStep5()}
-          {currentStep === 6 && renderStep6()}
-          {currentStep === 7 && renderStep7()}
-        </ScrollView>
-      </KeyboardAvoidingView>
+        {currentStep === 1 && renderStep1()}
+        {currentStep === 2 && renderStep2()}
+        {currentStep === 3 && renderStep3()}
+        {currentStep === 4 && renderStep4()}
+      </ScrollView>
 
-      {/* 하단 버튼 */}
       <View style={styles.footer}>
+        {currentStep === 3 && formData.preferredCourses.length > 0 && (
+          <Text style={styles.selectedCount}>{formData.preferredCourses.length}곳 선택됨</Text>
+        )}
         <TouchableOpacity
-          style={[
-            styles.nextButton,
-            !canProceed && styles.nextButtonDisabled
-          ]}
-          onPress={currentStep === 7 ? handleComplete : handleNext}
-          disabled={!canProceed}
+          style={[styles.nextButton, (!canProceed || isBusy) && styles.nextButtonDisabled]}
+          onPress={handleNext}
+          disabled={!canProceed || isBusy}
+          accessibilityRole="button"
         >
-          <LinearGradient
-            colors={canProceed ? [colors.PRIMARY, '#66FAFF'] : ['#333333', '#555555']}
-            style={styles.nextButtonGradient}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-          >
-            <Text style={[
-              styles.nextButtonText,
-              !canProceed && styles.nextButtonTextDisabled
-            ]}>
-              {currentStep === 7 ? '시작하기 🚀' : '다음'}
-            </Text>
-          </LinearGradient>
+          {isBusy ? (
+            <ActivityIndicator color={colors.ON_PRIMARY} />
+          ) : (
+            <Text style={styles.nextButtonText}>다음</Text>
+          )}
         </TouchableOpacity>
       </View>
     </SafeAreaView>
@@ -703,264 +442,273 @@ const createStyles = (colors) => StyleSheet.create({
     backgroundColor: colors.BACKGROUND,
   },
   header: {
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-  },
-  headerTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
+    paddingLeft: 8,
+    paddingRight: 20,
+    paddingTop: 8,
+    gap: 12,
   },
   backButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: '600',
-    color: colors.TEXT,
-  },
-  stepIndicator: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: colors.PRIMARY,
-  },
-  headerRight: {
+  progress: {
+    flex: 1,
     flexDirection: 'row',
-    alignItems: 'center',
+    gap: 6,
   },
-  devLogoutButton: {
-    marginLeft: 10,
-  },
-  devLogoutText: {
-    fontSize: 20,
-  },
-  progressContainer: {
+  segment: {
+    flex: 1,
     height: 4,
-  },
-  progressBackground: {
-    flex: 1,
-    backgroundColor: colors.SURFACE,
     borderRadius: 2,
+    backgroundColor: colors.BORDER,
   },
-  progressBar: {
-    height: '100%',
-    borderRadius: 2,
+  segmentOn: {
+    backgroundColor: colors.PRIMARY,
   },
-  keyboardAvoidingView: {
-    flex: 1,
+  stepCount: {
+    fontSize: 14,
+    color: colors.TEXT_SECONDARY,
+    fontFamily: 'Pretendard-Regular',
   },
   scrollView: {
     flex: 1,
   },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingBottom: 100,
+    paddingTop: 16,
+    paddingBottom: 24,
   },
-  stepContainer: {
-    paddingTop: 20,
+  step: {
+    gap: 22,
   },
-  stepTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
+  title: {
+    fontSize: 26,
+    lineHeight: 34,
     color: colors.TEXT,
-    marginBottom: 8,
-    textAlign: 'center',
+    fontFamily: 'Pretendard-Bold',
   },
-  stepSubtitle: {
-    fontSize: 16,
-    color: colors.TEXT_SECONDARY,
-    marginBottom: 32,
-    textAlign: 'center',
+  subtitle: {
+    marginTop: 8,
+    fontSize: 15,
     lineHeight: 22,
-  },
-
-
-  // 1단계: 프로필 사진 및 기본 정보
-  profileImageSection: {
-    alignItems: 'center',
-    marginBottom: 32,
-    width: '85%',
-    alignSelf: 'center',
-  },
-  profileImageButton: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    overflow: 'hidden',
-    marginBottom: 12,
-  },
-  profileImage: {
-    width: '100%',
-    height: '100%',
-  },
-  profileImagePlaceholder: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: colors.SURFACE,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  profileImageText: {
-    fontSize: 12,
     color: colors.TEXT_SECONDARY,
-    marginTop: 4,
+    fontFamily: 'Pretendard-Regular',
   },
-  profileImageHint: {
+  label: {
     fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-  },
-  inputGroup: {
-    marginBottom: 24,
-  },
-  inputLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.TEXT,
+    color: colors.TEXT_SECONDARY_STRONG,
+    fontFamily: 'Pretendard-SemiBold',
     marginBottom: 8,
   },
-  textInput: {
-    backgroundColor: colors.SURFACE,
+  labelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+  },
+  hint: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.TEXT_SECONDARY,
+    fontFamily: 'Pretendard-Regular',
+  },
+  hintBelow: {
+    marginTop: 8,
+  },
+  input: {
+    height: 52,
     borderRadius: 12,
-    padding: 16,
-    fontSize: 16,
-    color: colors.TEXT,
     borderWidth: 1,
     borderColor: colors.BORDER,
+    backgroundColor: colors.SURFACE,
+    color: colors.TEXT,
+    fontSize: 17,
+    paddingHorizontal: 16,
+    fontFamily: 'Pretendard-Regular',
   },
-  textArea: {
-    height: 80,
-    textAlignVertical: 'top',
-    marginBottom: 20,
+  // OnboardingBioInput의 고정 색 입력칸을 테마 색으로 덮어쓴다
+  nicknameInput: {
+    height: 52,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    backgroundColor: colors.SURFACE,
+    fontSize: 17,
+    paddingVertical: 0,
+    paddingHorizontal: 16,
+    fontFamily: 'Pretendard-Regular',
   },
-  characterCount: {
-    fontSize: 12,
-    color: colors.TEXT_SECONDARY,
-    textAlign: 'right',
-    marginTop: 4,
-  },
-
-  // 공통 카드 스타일
-  optionsContainer: {
+  photoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 16,
   },
-  selectedCard: {
-    borderColor: colors.PRIMARY,
-    backgroundColor: colors.PRIMARY + '20',
+  photoButton: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colors.TEXT_SECONDARY,
+    backgroundColor: colors.SURFACE,
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
   },
-
-  // 성별 및 나이 입력 스타일
-  inputSection: {
-    marginBottom: 24,
-    width: '85%',
-    alignSelf: 'center',
+  photo: {
+    width: 72,
+    height: 72,
   },
-  genderContainer: {
+  photoTextBox: {
+    flex: 1,
+  },
+  photoTitle: {
+    fontSize: 16,
+    color: colors.TEXT,
+    fontFamily: 'Pretendard-SemiBold',
+    marginBottom: 2,
+  },
+  row: {
     flexDirection: 'row',
+    gap: 10,
+  },
+  genderChip: {
+    flex: 1,
+    height: 50,
+    borderRadius: 12,
+    justifyContent: 'center',
+  },
+  birthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 12,
   },
-  genderButton: {
+  birthInput: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.SURFACE,
-    borderRadius: 12,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    gap: 8,
-  },
-  genderButtonActive: {
-    borderColor: colors.PRIMARY,
-    backgroundColor: colors.PRIMARY + '20',
-  },
-  genderText: {
-    fontSize: 16,
-    color: colors.TEXT_SECONDARY,
-  },
-  genderTextActive: {
-    color: colors.TEXT,
-    fontWeight: '600',
-  },
-  birthDateInput: {
-    backgroundColor: colors.SURFACE,
-    borderRadius: 12,
-    padding: 10,
-    fontSize: 16,
-    color: colors.TEXT,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-  },
-  inputHint: {
-    fontSize: 16,
-    color: colors.TEXT_SECONDARY,
-    marginTop: 0,
-    marginBottom: 8,
   },
   ageText: {
+    fontSize: 15,
+    color: colors.TEXT_SECONDARY_STRONG,
+    fontFamily: 'Pretendard-SemiBold',
+  },
+  groupTitle: {
     fontSize: 14,
-    color: colors.PRIMARY,
-    marginTop: 4,
-    fontWeight: '600',
+    color: colors.TEXT_SECONDARY_STRONG,
+    fontFamily: 'Pretendard-SemiBold',
+    marginBottom: 10,
   },
-
-  // 하단 버튼
-  footer: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: colors.BACKGROUND,
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    paddingBottom: Platform.OS === 'ios' ? 34 : 16,
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
   },
-  nextButton: {
-    borderRadius: 12,
-    overflow: 'hidden',
-    width: '85%',
-    alignSelf: 'center',
-  },
-  nextButtonGradient: {
-    paddingVertical: 16,
+  chip: {
+    height: 44,
+    paddingHorizontal: 15,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    backgroundColor: colors.SURFACE,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 5,
   },
-  nextButtonText: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#000000',
+  chipOn: {
+    borderColor: colors.PRIMARY,
+    backgroundColor: colors.PRIMARY + '22',
   },
-  nextButtonDisabled: {
-    opacity: 0.5,
+  chipText: {
+    fontSize: 15,
+    color: colors.TEXT,
+    fontFamily: 'Pretendard-Regular',
   },
-  nextButtonTextDisabled: {
+  chipTextOn: {
+    fontFamily: 'Pretendard-Bold',
+  },
+  chipSub: {
+    fontSize: 13,
     color: colors.TEXT_SECONDARY,
+    fontFamily: 'Pretendard-Regular',
   },
-  welcomeContainer: {
-    flex: 1,
-    justifyContent: 'center',
+  // 두 칸씩: (전체 - 간격 8) / 2
+  timeChip: {
+    width: '48.8%',
+    height: 58,
+    borderRadius: 14,
+    justifyContent: 'space-between',
+  },
+  levelList: {
+    gap: 12,
+  },
+  levelCard: {
+    flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.BACKGROUND,
+    gap: 14,
+    padding: 18,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    backgroundColor: colors.SURFACE,
   },
-  welcomeEmoji: {
-    fontSize: 64,
-    marginBottom: 24,
+  levelCardOn: {
+    borderColor: colors.PRIMARY,
+    backgroundColor: colors.PRIMARY + '22',
   },
-  welcomeTitle: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: colors.PRIMARY,
-    marginBottom: 12,
+  levelBody: {
+    flex: 1,
   },
-  welcomeSubtitle: {
+  levelHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+    gap: 8,
+  },
+  levelTitle: {
     fontSize: 18,
     color: colors.TEXT,
+    fontFamily: 'Pretendard-Bold',
+  },
+  levelPace: {
+    fontSize: 14,
+    color: colors.TEXT_SECONDARY_STRONG,
+    fontFamily: 'Pretendard-SemiBold',
+  },
+  levelDescription: {
+    marginTop: 6,
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.TEXT_SECONDARY,
+    fontFamily: 'Pretendard-Regular',
+  },
+  footer: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 16,
+    gap: 12,
+  },
+  selectedCount: {
     textAlign: 'center',
+    fontSize: 14,
+    color: colors.TEXT_SECONDARY_STRONG,
+    fontFamily: 'Pretendard-Regular',
+  },
+  nextButton: {
+    height: 54,
+    borderRadius: 14,
+    backgroundColor: colors.PRIMARY,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  nextButtonDisabled: {
+    opacity: 0.45,
+  },
+  nextButtonText: {
+    fontSize: 17,
+    color: colors.ON_PRIMARY,
+    fontFamily: 'Pretendard-Bold',
   },
 });
 

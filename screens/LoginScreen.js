@@ -171,6 +171,10 @@ const LoginScreen = ({ navigation }) => {
   const handlePhoneNumberChange = (value) => {
     const formatted = formatPhoneNumber(value);
     setPhoneNumber(formatted);
+    // 번호를 다 쓰면 키보드를 내려 약관과 버튼이 보이게 한다
+    if (formatted.length === 13) {
+      Keyboard.dismiss();
+    }
     if (errorType === 'phone') {
       handleClearError();
     }
@@ -548,7 +552,7 @@ const LoginScreen = ({ navigation }) => {
               style={styles.backgroundImage}
               resizeMode="cover"
             />
-            <View style={styles.backgroundOverlay} />
+            <View style={[styles.backgroundOverlay, showPhoneInput && styles.backgroundOverlayForm]} />
           </Animated.View>
         </View>
 
@@ -565,6 +569,7 @@ const LoginScreen = ({ navigation }) => {
         <Animated.View 
           style={[
             styles.content,
+            showPhoneInput && styles.contentForm,
             {
               opacity: fadeAnim,
               transform: [{ translateY: slideAnim }],
@@ -602,80 +607,101 @@ const LoginScreen = ({ navigation }) => {
               </TouchableOpacity>
             </>
           ) : (
-            // 두 번째 화면: 휴대폰번호 입력
+            // 두 번째 화면: 휴대폰번호 입력 (스펙: design/onboarding-redesign/README.md)
             <>
-              <Text style={styles.title}>{isSignupMode ? '회원가입' : '로그인'}</Text>
-              
-              {/* 제목과 라벨 사이 여백 */}
-              <View style={{ height: 40 }} />
+              <Text style={styles.formTitle}>
+                {isSignupMode ? '휴대폰 번호로\n시작해요' : '로그인'}
+              </Text>
+              <Text style={styles.formSubtitle}>
+                {isSignupMode ? '인증번호를 문자로 보내 드려요.' : '가입한 휴대폰 번호로 인증번호를 보내 드려요.'}
+              </Text>
 
-              {/* 회원가입 모드일 때만 약관 동의 체크박스 표시 */}
-              {isSignupMode && (
-                <Animated.View 
+              <Animated.View 
+                style={[
+                  styles.formBlock,
+                  {
+                    opacity: phoneInputAnim,
+                    transform: [{ translateY: phoneInputAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [20, 0]
+                    })}]
+                  }
+                ]}
+              >
+                <Text style={styles.fieldLabel}>휴대폰 번호</Text>
+                <TextInput
                   style={[
-                    styles.agreementContainer,
-                    {
-                      opacity: phoneInputAnim,
-                      transform: [{ translateY: phoneInputAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [20, 0]
-                      })}]
-                    }
+                    styles.formInput,
+                    errorType === 'phone' && styles.inputError
                   ]}
-                >
-                  {/* 이용약관 동의 */}
-                  <View style={styles.checkboxRow}>
-                    <TouchableOpacity
-                      style={styles.checkbox}
-                      onPress={() => setAgreeToTerms(!agreeToTerms)}
-                    >
-                      <Ionicons
-                        name={agreeToTerms ? 'checkbox' : 'checkbox-outline'}
-                        size={24}
-                        color={agreeToTerms ? '#3AF8FF' : '#666'}
-                      />
-                    </TouchableOpacity>
-                    <View style={styles.checkboxTextContainer}>
-                      <View style={styles.checkboxLabel}>
-                        <TouchableOpacity onPress={() => openModal('terms')} style={styles.inlineLink}>
-                          <Text style={styles.underlinedText}>이용약관(EULA)</Text>
-                        </TouchableOpacity>
-                        <Text style={styles.checkboxText}>에 동의합니다</Text>
-                        <Text style={styles.requiredText}> (필수)</Text>
-                      </View>
-                    </View>
-                  </View>
+                  placeholder="010-0000-0000"
+                  placeholderTextColor="#9A9AA0"
+                  value={phoneNumber}
+                  onChangeText={handlePhoneNumberChange}
+                  keyboardType="phone-pad"
+                  maxLength={13}
+                  editable={!isLoading}
+                />
 
-                  {/* 개인정보처리방침 동의 */}
-                  <View style={[styles.checkboxRow, styles.lastCheckboxRow]}>
+                {/* 회원가입 모드일 때만 약관 동의 표시 */}
+                {isSignupMode && (
+                  <View style={styles.agreementCard}>
                     <TouchableOpacity
-                      style={styles.checkbox}
-                      onPress={() => setAgreeToPrivacy(!agreeToPrivacy)}
+                      style={styles.agreeAllRow}
+                      onPress={() => {
+                        const next = !(agreeToTerms && agreeToPrivacy);
+                        setAgreeToTerms(next);
+                        setAgreeToPrivacy(next);
+                      }}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: agreeToTerms && agreeToPrivacy }}
                     >
                       <Ionicons
-                        name={agreeToPrivacy ? 'checkbox' : 'checkbox-outline'}
-                        size={24}
-                        color={agreeToPrivacy ? '#3AF8FF' : '#666'}
+                        name={agreeToTerms && agreeToPrivacy ? 'checkbox' : 'square-outline'}
+                        size={26}
+                        color={agreeToTerms && agreeToPrivacy ? '#3AF8FF' : '#9A9AA0'}
                       />
+                      <Text style={styles.agreeAllText}>약관에 모두 동의</Text>
                     </TouchableOpacity>
-                    <View style={styles.checkboxTextContainer}>
-                      <View style={styles.checkboxLabel}>
-                        <TouchableOpacity onPress={() => openModal('privacy')} style={styles.inlineLink}>
-                          <Text style={styles.underlinedText}>개인정보처리방침</Text>
+                    <View style={styles.agreeDivider} />
+                    {[
+                      { type: 'terms', label: '(필수) 이용약관(EULA)', checked: agreeToTerms, toggle: setAgreeToTerms },
+                      { type: 'privacy', label: '(필수) 개인정보처리방침', checked: agreeToPrivacy, toggle: setAgreeToPrivacy },
+                    ].map((item) => (
+                      <View key={item.type} style={styles.agreeRow}>
+                        <TouchableOpacity
+                          style={styles.agreeRowMain}
+                          onPress={() => item.toggle(!item.checked)}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: item.checked }}
+                        >
+                          <Ionicons
+                            name="checkmark"
+                            size={20}
+                            color={item.checked ? '#3AF8FF' : '#5A606B'}
+                          />
+                          <Text style={styles.agreeRowText}>{item.label}</Text>
                         </TouchableOpacity>
-                        <Text style={styles.checkboxText}>에 동의합니다</Text>
-                        <Text style={styles.requiredText}> (필수)</Text>
+                        <TouchableOpacity
+                          style={styles.agreeViewButton}
+                          onPress={() => openModal(item.type)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${item.label} 보기`}
+                        >
+                          <Text style={styles.agreeViewText}>보기</Text>
+                        </TouchableOpacity>
                       </View>
-                    </View>
+                    ))}
                   </View>
-                </Animated.View>
-              )}
+                )}
+              </Animated.View>
 
               {/* 에러 표시 영역 */}
               {errorInfo && localError && (
                 <Animated.View 
                   style={[
                     styles.errorContainer,
+                    styles.fullWidth,
                     {
                       opacity: errorFadeAnim,
                       transform: [{ translateY: errorSlideAnim }]
@@ -704,52 +730,34 @@ const LoginScreen = ({ navigation }) => {
                 </Animated.View>
               )}
 
-              <Animated.View 
-                style={[
-                  styles.inputContainer,
-                  {
-                    opacity: phoneInputAnim,
-                    transform: [{ translateY: phoneInputAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [20, 0]
-                    })}]
-                  }
-                ]}
-              >
-                <Text style={styles.label}>휴대폰번호를 입력해주세요</Text>
-                
-                <TextInput
-                  style={[
-                    styles.input,
-                    errorType === 'phone' && styles.inputError
-                  ]}
-                  placeholder="010-0000-0000"
-                  placeholderTextColor="#666"
-                  value={phoneNumber}
-                  onChangeText={handlePhoneNumberChange}
-                  keyboardType="phone-pad"
-                  maxLength={13}
-                  editable={!isLoading}
-                />
-              </Animated.View>
-
-              {/* 로그인/회원가입 버튼 */}
+              {/* 인증번호 받기 버튼 */}
               <TouchableOpacity
                 style={[
-                  isSignupMode ? styles.signupButton : styles.loginButton,
-                  isLoading && styles.disabledButton,
-                  isSignupMode && (!agreeToTerms || !agreeToPrivacy) && styles.disabledButton
+                  styles.submitButton,
+                  (isLoading || (isSignupMode && (!agreeToTerms || !agreeToPrivacy))) && styles.submitButtonDisabled
                 ]}
                 onPress={isSignupMode ? handleSignupProcess : handleLogin}
                 disabled={isLoading || (isSignupMode && (!agreeToTerms || !agreeToPrivacy))}
+                accessibilityRole="button"
               >
                 {isLoading ? (
-                  <ActivityIndicator color={isSignupMode ? "#000" : "#3AF8FF"} />
+                  <ActivityIndicator color="#04342C" />
                 ) : (
-                  <Text style={isSignupMode ? styles.signupButtonText : styles.loginButtonText}>
-                    {isSignupMode ? '회원가입' : '로그인'}
-                  </Text>
+                  <Text style={styles.submitButtonText}>인증번호 받기</Text>
                 )}
+              </TouchableOpacity>
+
+              {/* 로그인 ↔ 회원가입 전환 */}
+              <TouchableOpacity
+                style={styles.switchModeButton}
+                onPress={isSignupMode ? handleLoginButtonClick : handleSignup}
+                disabled={isLoading}
+                accessibilityRole="button"
+              >
+                <Text style={styles.switchModeText}>
+                  {isSignupMode ? '이미 계정이 있나요? ' : '처음이신가요? '}
+                  <Text style={styles.switchModeLink}>{isSignupMode ? '로그인' : '회원가입'}</Text>
+                </Text>
               </TouchableOpacity>
             </>
           )}
@@ -979,63 +987,131 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: 'Pretendard-Regular',
   },
-  agreementContainer: {
-    width: '85%',
-    alignSelf: 'center',
+  // 휴대폰번호 입력 화면
+  backgroundOverlayForm: {
+    backgroundColor: 'rgba(15, 17, 21, 0.9)',
+  },
+  contentForm: {
+    justifyContent: 'flex-start',
+    paddingTop: 110,
+  },
+  fullWidth: {
+    width: '100%',
+  },
+  formTitle: {
+    fontSize: 26,
+    lineHeight: 34,
+    color: '#fff',
+    fontFamily: 'Pretendard-Bold',
+  },
+  formSubtitle: {
+    marginTop: 8,
+    marginBottom: 28,
+    fontSize: 15,
+    lineHeight: 22,
+    color: '#9A9AA0',
+    fontFamily: 'Pretendard-Regular',
+  },
+  formBlock: {
     marginBottom: 20,
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-    backgroundColor: 'rgba(26, 26, 26, 0.6)',
+  },
+  fieldLabel: {
+    fontSize: 14,
+    color: '#D8D8DD',
+    marginBottom: 8,
+    fontFamily: 'Pretendard-SemiBold',
+  },
+  formInput: {
+    height: 52,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#333',
+    borderColor: '#2C313A',
+    backgroundColor: '#20242B',
+    color: '#fff',
+    fontSize: 17,
+    paddingHorizontal: 16,
+    fontFamily: 'Pretendard-Regular',
   },
-  checkboxRow: {
+  agreementCard: {
+    marginTop: 20,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#2C313A',
+    backgroundColor: '#20242B',
+  },
+  agreeAllRow: {
+    minHeight: 58,
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 0,
+    gap: 12,
+    paddingHorizontal: 16,
   },
-  lastCheckboxRow: {
-    marginTop: 12,
+  agreeAllText: {
+    fontSize: 16,
+    color: '#fff',
+    fontFamily: 'Pretendard-Bold',
   },
-  checkbox: {
-    marginRight: 12,
-    justifyContent: 'center',
+  agreeDivider: {
+    height: 1,
+    backgroundColor: '#2C313A',
+  },
+  agreeRow: {
+    minHeight: 52,
+    flexDirection: 'row',
     alignItems: 'center',
+    paddingLeft: 16,
   },
-  checkboxTextContainer: {
+  agreeRowMain: {
     flex: 1,
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    gap: 12,
   },
-  checkboxLabel: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-  },
-  checkboxText: {
-    fontSize: 14,
+  agreeRowText: {
+    fontSize: 15,
     color: '#fff',
     fontFamily: 'Pretendard-Regular',
-    lineHeight: 20,
   },
-  requiredText: {
+  agreeViewButton: {
+    minHeight: 52,
+    paddingHorizontal: 16,
+    justifyContent: 'center',
+  },
+  agreeViewText: {
     fontSize: 14,
     color: '#3AF8FF',
+    fontFamily: 'Pretendard-SemiBold',
+  },
+  submitButton: {
+    height: 54,
+    borderRadius: 14,
+    backgroundColor: '#3AF8FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  submitButtonDisabled: {
+    opacity: 0.45,
+  },
+  submitButtonText: {
+    color: '#04342C',
+    fontSize: 17,
+    fontFamily: 'Pretendard-Bold',
+  },
+  switchModeButton: {
+    minHeight: 44,
+    marginTop: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  switchModeText: {
+    color: '#9A9AA0',
+    fontSize: 14,
     fontFamily: 'Pretendard-Regular',
   },
-  inlineLink: {
-    marginRight: 0,
-  },
-  underlinedText: {
-    fontSize: 14,
-    color: '#fff',
-    fontWeight: 'bold',
-    textDecorationLine: 'underline',
+  switchModeLink: {
+    color: '#3AF8FF',
     fontFamily: 'Pretendard-SemiBold',
-    lineHeight: 20,
   },
 });
 

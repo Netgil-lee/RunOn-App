@@ -10,6 +10,8 @@ const OnboardingBioInput = ({
   onChangeBio,
   isNicknameImmutable = false, // 닉네임 변경불가능 여부
   isProfileEdit = false, // 프로필 편집 모달 여부
+  nicknameOnly = false, // 제목·자기소개 없이 닉네임 입력칸과 확인 문구만 (온보딩)
+  inputStyle, // nicknameOnly일 때 입력칸 스타일 덮어쓰기
   colors = {
     TEXT: '#fff',
     PRIMARY: '#3AF8FF',
@@ -102,7 +104,7 @@ const OnboardingBioInput = ({
   const getNicknameInputStyle = () => {
     // 기본 테두리 색상 사용
     const defaultBorderColor = '#333';
-    return [styles.input, { color: colors.TEXT, borderColor: defaultBorderColor }];
+    return [styles.input, { color: colors.TEXT, borderColor: defaultBorderColor }, inputStyle];
   };
 
   // 닉네임 상태 메시지 색상
@@ -115,19 +117,7 @@ const OnboardingBioInput = ({
     }
   };
   
-  return (
-  <View style={styles.stepContainer}>
-    <Text style={[styles.stepTitle, { color: colors.TEXT }]}>닉네임과 자기소개를 입력해주세요</Text>
-    <Text style={[styles.stepSubtitle, { color: colors.TEXT_SECONDARY }]}>
-      {isProfileEdit 
-        ? '자기소개는 30자 이내로 입력해 주세요'
-        : isNicknameImmutable 
-          ? '닉네임은 한 번 설정하면 변경할 수 없습니다. 신중하게 입력해주세요.' 
-          : '닉네임은 2~8자, 자기소개는 30자 이내로 입력해 주세요'
-      }
-    </Text>
-    
-    {/* 닉네임 입력 필드 */}
+  const nicknameField = (
     <View style={styles.nicknameContainer}>
       <TextInput
         ref={nicknameRef}
@@ -182,7 +172,25 @@ const OnboardingBioInput = ({
         )}
       </View>
     </View>
-    
+  );
+
+  if (nicknameOnly) return nicknameField;
+
+  return (
+  <View style={styles.stepContainer}>
+    <Text style={[styles.stepTitle, { color: colors.TEXT }]}>닉네임과 자기소개를 입력해주세요</Text>
+    <Text style={[styles.stepSubtitle, { color: colors.TEXT_SECONDARY }]}>
+      {isProfileEdit
+        ? '자기소개는 30자 이내로 입력해 주세요'
+        : isNicknameImmutable
+          ? '닉네임은 한 번 설정하면 변경할 수 없습니다. 신중하게 입력해주세요.'
+          : '닉네임은 2~8자, 자기소개는 30자 이내로 입력해 주세요'
+      }
+    </Text>
+
+    {/* 닉네임 입력 필드 */}
+    {nicknameField}
+
     {/* 자기소개 입력 필드 */}
     <TextInput
       ref={bioRef}
