@@ -82,6 +82,19 @@ const ChatScreen = ({ route, navigation }) => {
     console.log(`✅ ChatScreen 진입 - 채팅방 ${chatRoom.id} 알림 해제`);
   }, [chatRoom.id]); // chatRoom.id만 의존성으로 사용
 
+  // 발신자 프로필 조회 결과(Promise)를 사람별로 기억한다. 화면을 나가면 사라진다
+  const senderProfileCache = useRef(new Map());
+  const getSenderProfile = (senderId) => {
+    const cache = senderProfileCache.current;
+    if (!cache.has(senderId)) {
+      const request = firestoreService.getUserProfile(senderId);
+      // 실패한 조회는 기억하지 않아 다음 메시지 갱신 때 다시 시도한다
+      request.then((profile) => { if (!profile) cache.delete(senderId); }, () => cache.delete(senderId));
+      cache.set(senderId, request);
+    }
+    return cache.get(senderId);
+  };
+
   // Firestore에서 메시지 실시간 불러오기
   useEffect(() => {
     if (!chatRoom.id) {
@@ -105,7 +118,7 @@ const ChatScreen = ({ route, navigation }) => {
         
         try {
           if (messageData.senderId) {
-            const userProfile = await firestoreService.getUserProfile(messageData.senderId);
+            const userProfile = await getSenderProfile(messageData.senderId);
             if (userProfile) {
               senderProfileImage = userProfile.profileImage || null;
               

@@ -208,6 +208,39 @@ const PostDetailScreen = ({ route, navigation }) => {
     }
   }, [currentPost.authorId, blacklist, user, navigation]);
 
+  // 댓글 작성자 프로필 사진 (authorId → 사진 주소, 없으면 null). 한 사람은 한 번만 조회한다
+  const [commentAvatars, setCommentAvatars] = useState({});
+  const commentAuthorIds = [...new Set((currentPost.comments || []).map((c) => c.authorId).filter(Boolean))]
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    const missing = commentAuthorIds.split(',').filter((id) => id && !(id in commentAvatars));
+    if (missing.length === 0) return undefined;
+
+    let cancelled = false;
+    const firestoreService = require('../services/firestoreService').default;
+    Promise.all(
+      missing.map(async (id) => {
+        try {
+          const profile = await firestoreService.getUserProfile(id);
+          return [id, profile?.profileImage || null];
+        } catch (error) {
+          console.error('댓글 작성자 프로필 가져오기 실패:', error);
+          return [id, null];
+        }
+      })
+    ).then((entries) => {
+      if (!cancelled) {
+        setCommentAvatars((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [commentAuthorIds]);
+
   // 작성자 프로필 정보 가져오기
   useEffect(() => {
     const fetchAuthorProfile = async () => {
@@ -912,7 +945,15 @@ const PostDetailScreen = ({ route, navigation }) => {
                           activeOpacity={0.7}
                         >
                           <View style={vs.avatar}>
-                            <Ionicons name="person" size={16} color={colors.TEXT_SECONDARY} />
+                            {commentAvatars[comment.authorId] ? (
+                              <Image
+                                source={{ uri: commentAvatars[comment.authorId] }}
+                                style={vs.avatarImage}
+                                resizeMode="cover"
+                              />
+                            ) : (
+                              <Ionicons name="person" size={16} color={colors.TEXT_SECONDARY} />
+                            )}
                           </View>
                           <View style={vs.commentBody}>
                             <View style={vs.commentHead}>
