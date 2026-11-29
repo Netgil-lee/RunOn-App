@@ -9,9 +9,11 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../contexts/AuthContext';
 import { useNetwork } from '../contexts/NetworkContext';
 import { getFirestore, doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
@@ -265,6 +267,13 @@ const VerificationScreen = ({ navigation, route }) => {
 
   const isVerifyButtonDisabled = code.length !== 6 || isLoading;
 
+  // 6자리를 모두 입력하면 바로 확인한다 (틀리면 고쳐 쓸 때 다시 확인)
+  useEffect(() => {
+    if (code.length === 6 && !isLoading) {
+      handleVerifyCode();
+    }
+  }, [code]);
+
   return (
     <SafeAreaView style={styles.container}>
       <FirebaseRecaptchaVerifierModal
@@ -286,31 +295,52 @@ const VerificationScreen = ({ navigation, route }) => {
         style={styles.keyboardAvoidingView}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <View style={styles.content}>
-          <Text style={styles.title}>인증번호를 입력해주세요</Text>
-          <Text style={styles.subtitle}>
-            {maskPhoneNumber(phoneNumber)}로 발송된 6자리 번호를 입력하세요
-          </Text>
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => navigation.goBack()}
+          disabled={isLoading}
+          accessibilityRole="button"
+          accessibilityLabel="휴대폰 번호 다시 입력"
+        >
+          <Ionicons name="chevron-back" size={24} color="#fff" />
+        </TouchableOpacity>
 
-          {/* 타이머 */}
-          <View style={styles.timerContainer}>
-            <Text style={styles.timerText}>
-              {formatTime(timer)}
-            </Text>
-          </View>
+        <ScrollView
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <Text style={styles.title}>인증번호 6자리를{'\n'}입력해 주세요</Text>
+          <Text style={styles.subtitle}>{maskPhoneNumber(phoneNumber)}로 보냈어요.</Text>
 
-          {/* 6자리 통합 입력 필드 */}
-          <View style={styles.codeContainer}>
+          {/* 6칸 표시 + 그 위를 덮는 입력칸 하나 (붙여넣기·문자 자동 입력이 그대로 동작) */}
+          <View style={styles.codeRow}>
+            {[0, 1, 2, 3, 4, 5].map((index) => (
+              <View
+                key={index}
+                style={[
+                  styles.codeBox,
+                  index === code.length && styles.codeBoxActive,
+                  !!error && styles.codeBoxError,
+                ]}
+              >
+                <Text style={styles.codeDigit}>{code[index] || ''}</Text>
+              </View>
+            ))}
             <TextInput
-              style={[styles.codeInput, code.length === 6 && styles.codeInputFilled]}
+              style={styles.codeHiddenInput}
               value={code}
               onChangeText={handleCodeInput}
               keyboardType="number-pad"
+              textContentType="oneTimeCode"
+              autoComplete="sms-otp"
               maxLength={6}
               editable={!isLoading}
-              selectTextOnFocus
-              placeholder="000000"
-              placeholderTextColor="#666"
+              autoFocus
+              caretHidden
+              underlineColorAndroid="transparent"
+              selectionColor="transparent"
+              accessibilityLabel="인증번호 6자리"
             />
           </View>
 
@@ -318,157 +348,203 @@ const VerificationScreen = ({ navigation, route }) => {
             <Text style={styles.errorText}>{error}</Text>
           ) : null}
 
-          {/* 인증 확인 버튼 */}
+          <View style={styles.timerRow}>
+            <Text style={styles.timerLabel}>
+              남은 시간 <Text style={styles.timerText}>{formatTime(timer)}</Text>
+            </Text>
+            <TouchableOpacity
+              style={[styles.resendButton, canResend && styles.resendButtonActive]}
+              onPress={handleResendCode}
+              disabled={!canResend || isLoading}
+              accessibilityRole="button"
+            >
+              <Text style={[styles.resendText, canResend && styles.resendTextActive]}>다시 받기</Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={styles.hintText}>
+            6자리를 모두 입력하면 바로 확인해요. 문자가 오지 않으면 시간이 끝난 뒤 다시 받을 수 있어요.
+          </Text>
+
           <TouchableOpacity
             style={[styles.verifyButton, isVerifyButtonDisabled && styles.disabledButton]}
             onPress={handleVerifyCode}
             disabled={isVerifyButtonDisabled}
+            accessibilityRole="button"
           >
             {isLoading ? (
-              <ActivityIndicator color="#000" />
+              <ActivityIndicator color="#04342C" />
             ) : (
-              <Text style={styles.verifyButtonText}>인증 확인</Text>
+              <Text style={styles.verifyButtonText}>확인</Text>
             )}
           </TouchableOpacity>
 
-          {/* 재전송 버튼 */}
           <TouchableOpacity
-            style={[styles.resendButton, !canResend && styles.disabledResendButton]}
-            onPress={handleResendCode}
-            disabled={!canResend || isLoading}
-          >
-            <Text style={[styles.resendText, canResend && styles.resendTextActive]}>
-              {canResend ? '인증번호 재전송' : `재전송 (${formatTime(timer)})`}
-            </Text>
-          </TouchableOpacity>
-
-          {/* 뒤로가기 */}
-          <TouchableOpacity
-            style={styles.backButton}
+            style={styles.changeButton}
             onPress={() => navigation.goBack()}
             disabled={isLoading}
+            accessibilityRole="button"
           >
-            <Text style={styles.backText}>휴대폰번호 변경</Text>
+            <Text style={styles.changeText}>
+              번호를 잘못 입력했나요? <Text style={styles.changeTextLink}>휴대폰 번호 변경</Text>
+            </Text>
           </TouchableOpacity>
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
 };
 
+// 로그인 화면과 같이 로그인 전 화면은 항상 다크 색을 쓴다
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#000',
+    backgroundColor: '#000', // Android: 상태바(검정)와 같은 색
   },
   keyboardAvoidingView: {
     flex: 1,
   },
-  content: {
-    flex: 1,
-    padding: 20,
+  backButton: {
+    width: 44,
+    height: 44,
+    marginLeft: 8,
+    marginTop: 8,
+    alignItems: 'center',
     justifyContent: 'center',
   },
+  content: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 24,
+  },
   title: {
-    fontSize: 24,
-    fontWeight: 'bold',
+    fontSize: 26,
+    lineHeight: 34,
     color: '#fff',
-    textAlign: 'center',
-    marginBottom: 10,
     fontFamily: 'Pretendard-Bold',
   },
   subtitle: {
-    fontSize: 16,
-    color: '#666',
-    textAlign: 'center',
-    marginBottom: 30,
+    marginTop: 8,
+    fontSize: 15,
+    lineHeight: 22,
+    color: '#9A9AA0',
     fontFamily: 'Pretendard-Regular',
   },
-  timerContainer: {
-    alignItems: 'center',
-    marginBottom: 30,
+  codeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 28,
   },
-  timerText: {
-    fontSize: 18,
-    color: '#3AF8FF',
-    fontWeight: '600',
-    fontFamily: 'Pretendard-SemiBold',
-  },
-  codeContainer: {
-    alignItems: 'center',
-    marginBottom: 30,
-    width: '85%',
-    alignSelf: 'center',
-  },
-  codeInput: {
-    width: '100%',
-    height: 55,
-    backgroundColor: '#1a1a1a',
-    borderRadius: 8,
+  codeBox: {
+    flex: 1,
+    height: 60,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#333',
-    textAlign: 'center',
-    fontSize: 24,
-    fontWeight: 'bold',
+    borderColor: '#2C313A',
+    backgroundColor: '#20242B',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  codeBoxActive: {
+    borderWidth: 2,
+    borderColor: '#3AF8FF',
+  },
+  codeBoxError: {
+    borderColor: '#FF4D4F',
+  },
+  codeDigit: {
+    fontSize: 26,
     color: '#fff',
     fontFamily: 'Pretendard-Bold',
-    letterSpacing: 8,
   },
-  codeInputFilled: {
-    borderColor: '#3AF8FF',
-    backgroundColor: '#1a1a1a',
+  // 투명도 0인 뷰는 iOS에서 터치를 받지 못하므로 글자만 투명하게 한다
+  codeHiddenInput: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    color: 'transparent',
+    backgroundColor: 'transparent',
   },
   errorText: {
-    color: '#FF4444',
+    marginTop: 12,
+    color: '#FF4D4F',
     fontSize: 14,
-    textAlign: 'center',
-    marginBottom: 20,
     fontFamily: 'Pretendard-Regular',
   },
-  verifyButton: {
-    backgroundColor: '#3AF8FF',
-    borderRadius: 8,
-    padding: 15,
+  timerRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 20,
-    width: '85%',
-    alignSelf: 'center',
+    justifyContent: 'space-between',
+    marginTop: 24,
   },
-  disabledButton: {
-    opacity: 0.5,
+  timerLabel: {
+    fontSize: 15,
+    color: '#D8D8DD',
+    fontFamily: 'Pretendard-Regular',
   },
-  verifyButtonText: {
-    color: '#000',
-    fontSize: 16,
-    fontWeight: '600',
+  timerText: {
+    color: '#fff',
     fontFamily: 'Pretendard-SemiBold',
   },
   resendButton: {
+    height: 44,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#2C313A',
     alignItems: 'center',
-    marginBottom: 20,
+    justifyContent: 'center',
   },
-  disabledResendButton: {
-    opacity: 0.5,
+  resendButtonActive: {
+    borderColor: '#3AF8FF',
   },
   resendText: {
-    color: '#666',
+    color: '#9A9AA0',
     fontSize: 14,
-    fontFamily: 'Pretendard-Regular',
+    fontFamily: 'Pretendard-SemiBold',
   },
   resendTextActive: {
     color: '#3AF8FF',
-    fontWeight: '600',
-    fontFamily: 'Pretendard-SemiBold',
   },
-  backButton: {
-    alignItems: 'center',
-  },
-  backText: {
-    color: '#666',
-    fontSize: 14,
-    textDecorationLine: 'underline',
+  hintText: {
+    marginTop: 16,
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#9A9AA0',
     fontFamily: 'Pretendard-Regular',
+  },
+  verifyButton: {
+    marginTop: 28,
+    height: 54,
+    borderRadius: 14,
+    backgroundColor: '#3AF8FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  disabledButton: {
+    opacity: 0.45,
+  },
+  verifyButtonText: {
+    color: '#04342C',
+    fontSize: 17,
+    fontFamily: 'Pretendard-Bold',
+  },
+  changeButton: {
+    minHeight: 44,
+    marginTop: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  changeText: {
+    color: '#9A9AA0',
+    fontSize: 14,
+    fontFamily: 'Pretendard-Regular',
+  },
+  changeTextLink: {
+    color: '#3AF8FF',
+    fontFamily: 'Pretendard-SemiBold',
   },
 });
 
-export default VerificationScreen; 
+export default VerificationScreen;
