@@ -8,20 +8,14 @@ import {
   StyleSheet,
   Alert,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
-import { 
-  getCourseName, 
-  getSeasonTitle, 
-  getGoalTitle,
-  getLevelInfo,
-  getTimeTitle,
-  getStyleTitle
-} from '../constants/onboardingOptions';
 import evaluationService from '../services/evaluationService';
 import mannerDistanceService from '../services/mannerDistanceService';
 import MannerDistanceDisplay from '../components/MannerDistanceDisplay';
+import { PreferenceCard, ActivityStatsRow, TagBarsCard } from '../components/profile/ProfileSections';
+import { buildProfileMeta } from '../utils/profileView';
 import blacklistService from '../services/blacklistService';
 import firestoreService from '../services/firestoreService';
 import { useAuth } from '../contexts/AuthContext';
@@ -29,7 +23,7 @@ import { useTheme } from '../contexts/ThemeContext';
 
 const ParticipantScreen = ({ route, navigation }) => {
   const { participant } = route.params;
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { user } = useAuth();
   
@@ -43,6 +37,17 @@ const ParticipantScreen = ({ route, navigation }) => {
   const [mannerDistance, setMannerDistance] = useState(null);
   const [isBlocking, setIsBlocking] = useState(false);
   const [participantInstagramId, setParticipantInstagramId] = useState(participant?.instagramId || '');
+  // 내 러닝 취향: 상대와 같은 항목을 표시하는 데 쓴다
+  const [myRunningProfile, setMyRunningProfile] = useState(null);
+
+  useEffect(() => {
+    if (!user?.uid || user.uid === participant?.id) return;
+
+    firestoreService
+      .getUserProfile(user.uid)
+      .then((myProfile) => setMyRunningProfile(myProfile?.profile || null))
+      .catch((error) => console.error('내 러닝 취향 로딩 오류:', error));
+  }, [user?.uid, participant?.id]);
 
   const getLevelInfo = (level) => {
     const levelMap = {
@@ -220,272 +225,103 @@ const ParticipantScreen = ({ route, navigation }) => {
     }
   };
 
+  const instagramId = String(participantInstagramId || '').replace(/^@+/, '').trim();
+  const hasProfileImage =
+    !!participant?.profileImage &&
+    participant.profileImage.trim() !== '' &&
+    !participant.profileImage.startsWith('file://'); // 올라가지 않은 로컬 파일은 다른 기기에서 열 수 없다
+  const profileMeta = buildProfileMeta({
+    gender: participant?.gender,
+    age: participant?.age,
+    joined: participant?.joinDate instanceof Date
+      ? participant.joinDate.toLocaleDateString('ko-KR')
+      : participant?.joinDate,
+  });
+
+  // 스펙: design/profile-redesign/README.md
   return (
     <SafeAreaView style={styles.container}>
-      {/* 헤더 */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={colors.TEXT} />
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          style={styles.backButton}
+          accessibilityRole="button"
+          accessibilityLabel="뒤로"
+        >
+          <Ionicons name="chevron-back" size={24} color={colors.TEXT} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>프로필</Text>
         <View style={styles.headerSpacer} />
       </View>
 
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-        {/* 프로필 카드 */}
-        <View style={styles.profileCard}>
-          <View style={styles.profileRow}>
-            <View style={styles.profileImageWrap}>
-              {(() => {
-                if (participant && 
-                    participant.profileImage && 
-                    participant.profileImage.trim() !== '' && 
-                    !participant.profileImage.startsWith('file://')) {
-                  // Firebase Storage URL인 경우만 표시
-                  return (
-                    <Image 
-                      source={{ uri: participant.profileImage }} 
-                      style={styles.profileImage}
-                      onError={(error) => {
-                        // 이미지 로드 실패 시 기본 아이콘으로 대체
-                      }}
-                      onLoad={() => {
-                        // 이미지 로드 성공
-                      }}
-                    />
-                  );
-                } else {
-                  // 로컬 파일이거나 이미지가 없는 경우 기본 아이콘 표시
-                  return (
-                    <View style={styles.profileImagePlaceholder}>
-                      <Ionicons name="person" size={60} color="#fff" />
-                    </View>
-                  );
-                }
-              })()}
-              {!!participantInstagramId && (
-                <View style={styles.profileImageSocialSlot}>
-                  <TouchableOpacity
-                    style={styles.socialHandleTouchable}
-                    onPress={handleCopyInstagramId}
-                    activeOpacity={0.8}
-                  >
-                    <View style={styles.socialHandleContainer}>
-                      <Ionicons name="logo-instagram" size={12} color={colors.TEXT} style={styles.socialHandleIcon} />
-                      <Text style={styles.socialHandleText}>{participantInstagramId.replace(/^@+/, '')}</Text>
-                    </View>
-                  </TouchableOpacity>
-                </View>
-              )}
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.profileRow}>
+          {hasProfileImage ? (
+            <Image source={{ uri: participant.profileImage }} style={styles.avatar} />
+          ) : (
+            <View style={[styles.avatar, styles.avatarPlaceholder]}>
+              <Ionicons name="person" size={36} color={colors.TEXT_SECONDARY} />
             </View>
-            <View style={styles.profileInfo}>
-              <View style={styles.nameRow}>
-                <Text style={styles.profileName}>{participant ? participant.name : null}</Text>
-                <View style={styles.levelBadge}>
-                  <Text style={styles.levelText}>{participant ? getLevelInfo(participant.level).title : '미설정'}</Text>
-                </View>
+          )}
+          <View style={styles.profileText}>
+            <View style={styles.nameRow}>
+              <Text style={styles.profileName} numberOfLines={1}>{participant?.name}</Text>
+              <View style={styles.levelBadge}>
+                <Text style={styles.levelText}>{getLevelInfo(participant?.level).title}</Text>
               </View>
-              <Text style={styles.joinDate}>
-                가입일: {participant ? (participant.joinDate instanceof Date ? participant.joinDate.toLocaleDateString('ko-KR') : participant.joinDate) : '미설정'}
-              </Text>
-              {(participant?.age || participant?.gender) && (
-                <Text style={styles.basicInfo}>
-                  {participant?.age && `${participant.age}세`}
-                  {participant?.age && participant?.gender && ' • '}
-                  {participant?.gender && (participant.gender === 'male' ? '남성' : participant.gender === 'female' ? '여성' : participant.gender)}
-                </Text>
-              )}
-              <Text style={styles.bio}>{participant ? participant.bio : null}</Text>
             </View>
+            {!!profileMeta && <Text style={styles.profileMeta}>{profileMeta}</Text>}
+            {!!participant?.bio && <Text style={styles.bio}>{participant.bio}</Text>}
           </View>
         </View>
 
-        {/* 매너거리 */}
+        {!!instagramId && (
+          <TouchableOpacity
+            style={styles.instagramButton}
+            onPress={handleCopyInstagramId}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`인스타그램 계정 ${instagramId} 복사`}
+          >
+            <Ionicons name="logo-instagram" size={18} color={colors.TEXT} />
+            <Text style={styles.instagramText} numberOfLines={1}>{instagramId}</Text>
+            <Text style={styles.instagramHint}>· 눌러서 복사</Text>
+          </TouchableOpacity>
+        )}
+
+        <ActivityStatsRow stats={communityStats} showManner />
+
+        <PreferenceCard runningProfile={participant?.runningProfile} compareWith={myRunningProfile} />
+
         {mannerDistance && (
-          <View style={styles.mannerDistanceCard}>
-            <MannerDistanceDisplay 
-              currentDistance={mannerDistance.currentDistance}
-              animated={true}
-              showGoal={true}
-              size="medium"
-              titleSize="large"
-            />
+          <View style={styles.card}>
+            <MannerDistanceDisplay currentDistance={mannerDistance.currentDistance} animated />
           </View>
         )}
 
-        {/* 커뮤니티 활동 */}
-        {participant && (
-          <View style={styles.activityCard}>
-            <View style={styles.activityHeader}>
-              <Ionicons name="people" size={24} color={colors.PRIMARY} style={{ marginRight: 8 }} />
-              <Text style={styles.activityTitle}>커뮤니티 활동</Text>
-            </View>
-            <View style={styles.activityRowGrid}>
-              <View style={styles.activityItemGrid}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
-                  <Ionicons name="heart" size={22} color="#FF0073" style={{ marginRight: 2 }} />
-                  <Text style={styles.activityNumPrimary}>{communityStats.mannerScore}</Text>
-                </View>
-                <Text style={styles.activityLabel}>러닝 매너</Text>
-              </View>
-              <View style={styles.activityItemGrid}>
-                <Text style={styles.activityNumWhite}>{communityStats.totalParticipated}</Text>
-                <Text style={styles.activityLabel}>총 참여</Text>
-              </View>
-              <View style={styles.activityItemGrid}>
-                <Text style={styles.activityNumWhite}>{communityStats.thisMonth}</Text>
-                <Text style={styles.activityLabel}>이번 달</Text>
-              </View>
-              <View style={styles.activityItemGrid}>
-                <Text style={styles.activityNumWhite}>{communityStats.hostedEvents}</Text>
-                <Text style={styles.activityLabel}>주최 모임</Text>
-              </View>
-            </View>
-            {/* 긍정적 태그 */}
-            <View style={styles.tagSection}>
-              <View style={styles.tagSectionHeader}>
-                <Ionicons name="star" size={16} color={colors.PRIMARY} />
-                <Text style={styles.tagSectionTitle}>좋았던 점</Text>
-                <Text style={styles.tagCountText}>({communityStats.tags.length}개)</Text>
-              </View>
-              <View style={styles.tagRow}>
-                {communityStats.tags.length > 0 ? (
-                  communityStats.tags.map((tag, i) => {
-                    // [1 #태그명] 형태에서 태그명과 개수 추출
-                    const match = tag.match(/^\[(\d+)\s*#\s*(.+)\]$/);
-                    const count = match ? match[1] : '1';
-                    const cleanTag = match ? match[2] : tag.replace(/^\[\d+\s*#\s*/, '').replace(/\]$/, '');
-                    return (
-                      <View key={i} style={styles.tagOutline}> 
-                        <Text style={styles.tagTextOutline}>{cleanTag}</Text>
-                        <Text style={styles.tagCountBadge}>{count}</Text>
-                      </View>
-                    );
-                  })
-                ) : (
-                  <Text style={styles.noTagsText}>아직 받은 긍정적 태그가 없습니다</Text>
-                )}
-              </View>
-            </View>
+        <TagBarsCard
+          title="좋았던 점"
+          note="함께 달린 러너들의 평가"
+          tags={communityStats.tags}
+          emptyText="아직 받은 태그가 없어요"
+        />
 
-          </View>
-        )}
-
-        {/* 러닝 매칭 정보 */}
-        <View style={styles.infoCard}>
-          <View style={styles.infoCardTitleRow}>
-            <Ionicons name="extension-puzzle" size={22} color={colors.PRIMARY} style={{ marginRight: 8 }} />
-            <Text style={styles.infoCardTitle}>러닝 매칭 정보</Text>
-          </View>
-          {/* 선호 코스 */}
-          <View style={styles.infoRowCol}>
-            <View style={styles.infoRowIconTitle}>
-              <Ionicons name="location-outline" size={18} color={colors.TEXT} style={{ marginRight: 6 }} />
-              <Text style={styles.infoLabelWhite}>선호 코스</Text>
-            </View>
-            <View style={styles.tagRow}>
-              {(participant?.runningProfile?.preferredCourses || ['반포한강공원', '여의도한강공원']).map((c, i) => (
-                <View key={i} style={styles.tagOutline}> 
-                  <Text style={styles.tagTextOutline}>{getCourseName(c) || c}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-          {/* 선호 시간 */}
-          <View style={styles.infoRowCol}>
-            <View style={styles.infoRowIconTitle}>
-              <Ionicons name="time-outline" size={18} color={colors.TEXT} style={{ marginRight: 6 }} />
-              <Text style={styles.infoLabelWhite}>선호 시간</Text>
-            </View>
-            <View style={styles.tagRow}>
-              {(participant?.runningProfile?.preferredTimes || ['morning', 'evening']).map((t, i) => (
-                <View key={i} style={styles.tagOutline}> 
-                  <Text style={styles.tagTextOutline}>{getTimeTitle(t) || t}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-          {/* 러닝 스타일 */}
-          <View style={styles.infoRowCol}>
-            <View style={styles.infoRowIconTitle}>
-              <Ionicons name="flash-outline" size={18} color={colors.TEXT} style={{ marginRight: 6 }} />
-              <Text style={styles.infoLabelWhite}>러닝 스타일</Text>
-            </View>
-            <View style={styles.tagRow}>
-              {(participant?.runningProfile?.runningStyles || ['steady', 'social']).map((s, i) => (
-                <View key={i} style={styles.tagOutline}> 
-                  <Text style={styles.tagTextOutline}>{getStyleTitle(s) || s}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-          {/* 선호 계절 */}
-          <View style={styles.infoRowCol}>
-            <View style={styles.infoRowIconTitle}>
-              <Ionicons name="cloud-outline" size={18} color={colors.TEXT} style={{ marginRight: 6 }} />
-              <Text style={styles.infoLabelWhite}>선호 계절</Text>
-            </View>
-            <View style={styles.tagRow}>
-              {(participant?.runningProfile?.favoriteSeasons || ['spring', 'autumn']).map((s, i) => (
-                <View key={i} style={styles.tagOutline}> 
-                  <Text style={styles.tagTextOutline}>{getSeasonTitle(s) || s}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-          {/* 러닝 목표 */}
-          <View style={styles.infoRowCol}>
-            <View style={styles.infoRowIconTitle}>
-              <Ionicons name="trophy-outline" size={18} color={colors.TEXT} style={{ marginRight: 6 }} />
-              <Text style={styles.infoLabelWhite}>러닝 목표</Text>
-            </View>
-            <View style={styles.tagRow}>
-              {(participant?.runningProfile?.currentGoals || ['health', 'marathon']).map((g, i) => (
-                <View key={i} style={styles.tagOutline}> 
-                  <Text style={styles.tagTextOutline}>{getGoalTitle(g) || g}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        </View>
-
-        {/* 차단 버튼 섹션 */}
         {user && participant && user.uid !== participant.id && (
-          <View style={styles.blockSection}>
-            <TouchableOpacity 
-              style={[styles.blockButton, isBlocking && styles.blockButtonDisabled]}
-              onPress={handleBlockUser}
-              disabled={isBlocking}
-            >
-              <Ionicons 
-                name="ban-outline" 
-                size={20} 
-                color={isBlocking ? colors.TEXT_SECONDARY : "#FF6B6B"} 
-                style={{ marginRight: 8 }}
-              />
-              <Text style={[styles.blockButtonText, isBlocking && styles.blockButtonTextDisabled]}>
-                {isBlocking ? '차단 중...' : '사용자 차단'}
-              </Text>
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity
+            style={styles.blockButton}
+            onPress={handleBlockUser}
+            disabled={isBlocking}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.blockButtonText, isBlocking && styles.blockButtonTextDisabled]}>
+              {isBlocking ? '차단 중...' : '이 사용자 차단'}
+            </Text>
+          </TouchableOpacity>
         )}
-
-        {/* 추가 정보 섹션 */}
-        <View style={styles.infoSection}>
-          <Text style={styles.infoTitle}>💡 이 사용자와 함께 뛰어보세요!</Text>
-          <View style={styles.infoItem}>
-            <Ionicons name="checkmark-circle" size={16} color={colors.PRIMARY} />
-            <Text style={styles.infoText}>러닝 매너가 좋은 사용자입니다</Text>
-          </View>
-          <View style={styles.infoItem}>
-            <Ionicons name="checkmark-circle" size={16} color={colors.PRIMARY} />
-            <Text style={styles.infoText}>활발한 커뮤니티 활동을 보여줍니다</Text>
-          </View>
-          <View style={styles.infoItem}>
-            <Ionicons name="checkmark-circle" size={16} color={colors.PRIMARY} />
-            <Text style={styles.infoText}>함께 러닝하면서 새로운 친구를 만들어보세요</Text>
-          </View>
-        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -499,360 +335,136 @@ const createStyles = (colors) => StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 16,
+    paddingHorizontal: 8,
+    paddingTop: 8,
   },
   backButton: {
-    padding: 4,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTitle: {
-    fontSize: 22,
-    fontWeight: 'bold',
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 17,
     color: colors.TEXT,
+    fontFamily: 'Pretendard-Bold',
   },
   headerSpacer: {
-    width: 32,
+    width: 44,
+  },
+  scrollView: {
+    flex: 1,
   },
   content: {
-    flex: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 0,
-  },
-  profileCard: {
-    backgroundColor: colors.CARD,
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 32,
+    gap: 12,
   },
   profileRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  profileImageWrap: {
-    marginRight: 20,
     alignItems: 'center',
+    gap: 16,
+    paddingBottom: 4,
   },
-  profileImage: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
+  avatar: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
   },
-  profileImagePlaceholder: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#6B7280',
+  avatarPlaceholder: {
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    backgroundColor: colors.SURFACE,
+    alignItems: 'center',
     justifyContent: 'center',
-    alignItems: 'center',
   },
-  profileInfo: {
+  profileText: {
     flex: 1,
   },
   nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 12,
-    flexWrap: 'wrap',
-  },
-  profileName: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-    marginRight: 12,
-  },
-  levelBadge: {
-    backgroundColor: colors.PRIMARY,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-  },
-  levelText: {
-    fontSize: 14,
-    fontWeight: 'bold',
-    color: '#000000',
-  },
-  socialHandleText: {
-    fontSize: 12,
-    color: colors.TEXT,
-  },
-  profileImageSocialSlot: {
-    marginTop: 10,
-    minHeight: 18,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  socialHandleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  socialHandleIcon: {
-    marginRight: 4,
-  },
-  socialHandleTouchable: {
-    paddingVertical: 2,
-    paddingHorizontal: 2,
-  },
-  joinDate: {
-    fontSize: 16,
-    color: colors.TEXT_SECONDARY,
-    marginBottom: 12,
-  },
-  basicInfo: {
-    fontSize: 16,
-    color: colors.TEXT_SECONDARY,
-    marginBottom: 12,
-  },
-  bio: {
-    fontSize: 16,
-    color: colors.TEXT,
-    lineHeight: 24,
-  },
-  mannerDistanceCard: {
-    marginBottom: 16,
-    backgroundColor: colors.CARD,
-    borderRadius: 16,
-    padding: 8,
-  },
-  activityCard: {
-    backgroundColor: colors.CARD,
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
-  },
-  activityHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  activityTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-  },
-  statsGrid: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  statItem: {
-    alignItems: 'center',
-    flex: 1,
-  },
-  statValueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 8,
-  },
-  statValue: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-  },
-  statLabel: {
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-    textAlign: 'center',
-  },
-  infoSection: {
-    backgroundColor: colors.CARD,
-    borderRadius: 16,
-    padding: 20,
-  },
-  infoTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-    marginBottom: 16,
-  },
-  infoItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  infoText: {
-    fontSize: 16,
-    color: colors.TEXT,
-    marginLeft: 12,
-    flex: 1,
-  },
-  // 러닝 매칭 정보 스타일
-  infoCard: {
-    backgroundColor: colors.CARD,
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
-  },
-  infoCardTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  infoCardTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-  },
-  infoRowCol: {
-    marginBottom: 16,
-  },
-  infoRowIconTitle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  infoLabelWhite: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.TEXT,
-  },
-  tagRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 8,
   },
-  tagOutline: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  profileName: {
+    flexShrink: 1,
+    fontSize: 22,
+    color: colors.TEXT,
+    fontFamily: 'Pretendard-Bold',
+  },
+  levelBadge: {
     borderWidth: 1,
-    borderColor: '#97DCDE',
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    marginRight: 6,
-    marginBottom: 6,
-    backgroundColor: 'transparent',
+    borderColor: colors.PRIMARY,
+    backgroundColor: colors.PRIMARY + '22',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
-  tagTextOutline: {
-    fontSize: 15,
-    fontWeight: '200',
-    color: colors.TEXT,
-  },
-  tagSection: {
-    marginTop: 16,
-  },
-  tagSectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 8,
-    gap: 6,
-  },
-  tagSectionTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.TEXT,
-  },
-  tagCountText: {
+  levelText: {
     fontSize: 12,
-    color: colors.TEXT_SECONDARY,
-    marginLeft: 4,
+    color: colors.TEXT,
+    fontFamily: 'Pretendard-Bold',
   },
-  tagCountBadge: {
-    fontSize: 10,
-    color: colors.PRIMARY,
-    backgroundColor: colors.PRIMARY + '20',
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-    borderRadius: 6,
-    marginLeft: 4,
-    fontWeight: 'bold',
-  },
-  noTagsText: {
+  profileMeta: {
+    marginTop: 4,
     fontSize: 14,
     color: colors.TEXT_SECONDARY,
-    fontStyle: 'italic',
+    fontFamily: 'Pretendard-Regular',
   },
-  negativeTagOutline: {
-    borderWidth: 1,
-    borderColor: '#FF6B6B',
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    marginRight: 6,
-    marginBottom: 6,
-    backgroundColor: 'transparent',
-  },
-  negativeTagTextOutline: {
-    fontSize: 15,
-    fontWeight: '200',
-    color: '#FF6B6B',
-  },
-  specialSituationTagOutline: {
-    borderWidth: 1,
-    borderColor: '#FFA500',
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    marginRight: 6,
-    marginBottom: 6,
-    backgroundColor: 'transparent',
-  },
-  specialSituationTagTextOutline: {
-    fontSize: 15,
-    fontWeight: '200',
-    color: '#FFA500',
-  },
-  activityNumPrimary: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    color: colors.PRIMARY,
-    marginBottom: 2,
-  },
-  activityLabel: {
-    fontSize: 15,
-    color: colors.TEXT_SECONDARY,
-    marginBottom: 2,
-  },
-  activityRowGrid: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    marginBottom: 10,
+  bio: {
     marginTop: 8,
-    width: '100%',
+    fontSize: 15,
+    lineHeight: 21,
+    color: colors.TEXT_SECONDARY_STRONG,
+    fontFamily: 'Pretendard-Regular',
   },
-  activityItemGrid: {
-    alignItems: 'center',
-    flex: 1,
-    marginBottom: 10,
-    minWidth: 60,
-    maxWidth: 80,
-  },
-  activityNumWhite: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-    marginBottom: 2,
-  },
-  // 차단 버튼 스타일
-  blockSection: {
-    backgroundColor: colors.CARD,
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
-  },
-  blockButton: {
+  instagramButton: {
+    height: 44,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    backgroundColor: colors.SURFACE,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'transparent',
-    borderWidth: 1,
-    borderColor: '#FF6B6B',
-    borderRadius: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+    gap: 6,
   },
-  blockButtonDisabled: {
-    borderColor: colors.TEXT_SECONDARY,
-    opacity: 0.6,
+  instagramText: {
+    flexShrink: 1,
+    fontSize: 15,
+    color: colors.TEXT,
+    fontFamily: 'Pretendard-SemiBold',
+  },
+  instagramHint: {
+    fontSize: 13,
+    color: colors.TEXT_SECONDARY,
+    fontFamily: 'Pretendard-Regular',
+  },
+  card: {
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    borderRadius: 16,
+    backgroundColor: colors.SURFACE,
+    padding: 18,
+  },
+  blockButton: {
+    alignSelf: 'center',
+    minHeight: 44,
+    paddingHorizontal: 16,
+    justifyContent: 'center',
   },
   blockButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#FF6B6B',
+    fontSize: 15,
+    color: colors.ERROR,
+    fontFamily: 'Pretendard-SemiBold',
   },
   blockButtonTextDisabled: {
     color: colors.TEXT_SECONDARY,
   },
 });
 
-export default ParticipantScreen; 
+export default ParticipantScreen;
