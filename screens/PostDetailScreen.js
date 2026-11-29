@@ -24,19 +24,21 @@ import reportService from '../services/reportService';
 import contentFilterService from '../services/contentFilterService';
 import blacklistService from '../services/blacklistService';
 import { useTheme } from '../contexts/ThemeContext';
+import { getPostCategoryLabel } from '../utils/communityList';
 
 const { width: screenWidth } = Dimensions.get('window');
 
 const PostDetailScreen = ({ route, navigation }) => {
   const { post } = route.params;
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const vs = useMemo(() => createViewStyles(colors, isDark), [colors, isDark]);
   const { user } = useAuth();
   const { toggleLike, addComment, updateComment, deleteComment, updatePost, deletePost } = useCommunity();
-
+  
   // 안전한 데이터 처리 - post가 없거나 잘못된 경우 처리
   const safePost = post || {};
-
+  
   const [isLiked, setIsLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(safePost.likes?.length || 0);
   const [commentInput, setCommentInput] = useState('');
@@ -48,7 +50,7 @@ const PostDetailScreen = ({ route, navigation }) => {
   const [editCommentText, setEditCommentText] = useState('');
   const [showPostReportModal, setShowPostReportModal] = useState(false);
   const [showCommentReportModal, setShowCommentReportModal] = useState(false);
-
+  
   // 모달 오버레이 페이드 애니메이션
   const menuModalBackdropOpacity = useRef(new Animated.Value(0)).current;
   const commentMenuModalBackdropOpacity = useRef(new Animated.Value(0)).current;
@@ -78,7 +80,7 @@ const PostDetailScreen = ({ route, navigation }) => {
 
   // 작성자 프로필 정보 상태
   const [authorProfile, setAuthorProfile] = useState(null);
-
+  
   // 차단된 사용자 목록 상태
   const [blacklist, setBlacklist] = useState([]);
 
@@ -206,6 +208,39 @@ const PostDetailScreen = ({ route, navigation }) => {
     }
   }, [currentPost.authorId, blacklist, user, navigation]);
 
+  // 댓글 작성자 프로필 사진 (authorId → 사진 주소, 없으면 null). 한 사람은 한 번만 조회한다
+  const [commentAvatars, setCommentAvatars] = useState({});
+  const commentAuthorIds = [...new Set((currentPost.comments || []).map((c) => c.authorId).filter(Boolean))]
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    const missing = commentAuthorIds.split(',').filter((id) => id && !(id in commentAvatars));
+    if (missing.length === 0) return undefined;
+
+    let cancelled = false;
+    const firestoreService = require('../services/firestoreService').default;
+    Promise.all(
+      missing.map(async (id) => {
+        try {
+          const profile = await firestoreService.getUserProfile(id);
+          return [id, profile?.profileImage || null];
+        } catch (error) {
+          console.error('댓글 작성자 프로필 가져오기 실패:', error);
+          return [id, null];
+        }
+      })
+    ).then((entries) => {
+      if (!cancelled) {
+        setCommentAvatars((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [commentAuthorIds]);
+
   // 작성자 프로필 정보 가져오기
   useEffect(() => {
     const fetchAuthorProfile = async () => {
@@ -216,7 +251,7 @@ const PostDetailScreen = ({ route, navigation }) => {
       try {
         const firestoreService = require('../services/firestoreService').default;
         const userProfile = await firestoreService.getUserProfile(currentPost.authorId);
-
+        
         if (userProfile) {
           setAuthorProfile({
             displayName: userProfile.displayName || userProfile.profile?.nickname || '사용자',
@@ -233,19 +268,19 @@ const PostDetailScreen = ({ route, navigation }) => {
 
   const formatDate = (dateString) => {
     if (!dateString) return '';
-
+    
     try {
       // Firebase Timestamp 객체인 경우
       if (dateString && typeof dateString === 'object' && dateString.seconds) {
         return formatRelativeTime(dateString);
       }
-
+      
       // 일반 날짜 문자열인 경우
       const date = new Date(dateString);
       if (isNaN(date.getTime())) {
         return dateString; // 유효하지 않은 날짜인 경우 원본 반환
       }
-
+      
       return formatRelativeTime(date);
     } catch (error) {
       console.warn('날짜 변환 오류:', error);
@@ -257,26 +292,26 @@ const PostDetailScreen = ({ route, navigation }) => {
   const parseHashtags = (hashtagString) => {
     // undefined, null, 빈 문자열 체크
     if (!hashtagString) return [];
-
+    
     // 이미 배열인 경우 그대로 반환
     if (Array.isArray(hashtagString)) {
       return hashtagString;
     }
-
+    
     // 문자열이 아닌 경우 빈 배열 반환
     if (typeof hashtagString !== 'string') {
       console.warn('⚠️ hashtagString이 문자열이 아님:', hashtagString);
       return [];
     }
-
+    
     // trim() 함수가 없는 경우 처리
     if (typeof hashtagString.trim !== 'function') {
       console.warn('⚠️ hashtagString.trim이 함수가 아님:', hashtagString);
       return [];
     }
-
+    
     if (!hashtagString.trim()) return [];
-
+    
     // 문자열인 경우 파싱
     const hashtags = hashtagString
       .split(/\s+/)
@@ -286,20 +321,8 @@ const PostDetailScreen = ({ route, navigation }) => {
         const tagWithoutHash = cleanTag.replace(/^#+/, '');
         return tagWithoutHash;
       });
-
+    
     return hashtags;
-  };
-
-  const getCategoryName = (categoryId) => {
-    const categoryMap = {
-      'free': '자유토크',
-      'tips': '러닝 팁',
-      'review': '모임 후기',
-      'question': '질문답변',
-      'course': '코스 추천',
-      'gear': '러닝 용품',
-    };
-    return categoryMap[categoryId] || categoryId;
   };
 
   // 현재 사용자가 게시글 작성자인지 확인
@@ -337,16 +360,16 @@ const PostDetailScreen = ({ route, navigation }) => {
 
   const handleLike = async () => {
     if (!user?.uid) return;
-
+    
     try {
       await toggleLike(currentPost.id, user.uid);
       setIsLiked(!isLiked);
       setLikeCount(prev => isLiked ? prev - 1 : prev + 1);
-
+      
       // 현재 포스트 상태 업데이트
       setCurrentPost(prev => ({
         ...prev,
-        likes: isLiked
+        likes: isLiked 
           ? (prev.likes || []).filter(id => id !== user.uid)
           : [...(prev.likes || []), user.uid]
       }));
@@ -362,7 +385,7 @@ const PostDetailScreen = ({ route, navigation }) => {
     if (commentInput.trim() && user?.uid) {
       // 콘텐츠 필터링 검사
       const filterResult = contentFilterService.checkComment(commentInput.trim());
-
+      
       // Level 1 (심각) - 즉시 차단
       if (filterResult.blocked) {
         // 차단 시도 기록 (로그)
@@ -373,7 +396,7 @@ const PostDetailScreen = ({ route, navigation }) => {
           keywords: filterResult.keywords,
           timestamp: new Date().toISOString(),
         });
-
+        
         Alert.alert(
           '차단됨',
           filterResult.warning || '부적절한 콘텐츠가 포함되어 있어 게시할 수 없습니다.',
@@ -383,7 +406,7 @@ const PostDetailScreen = ({ route, navigation }) => {
         );
         return;
       }
-
+      
       // Level 2 (경미) - 경고 후 선택 허용
       if (filterResult.hasProfanity && filterResult.severity === 'warning') {
         Alert.alert(
@@ -391,8 +414,8 @@ const PostDetailScreen = ({ route, navigation }) => {
           filterResult.warning,
           [
             { text: '취소', style: 'cancel' },
-            {
-              text: '계속 작성',
+            { 
+              text: '계속 작성', 
               onPress: async () => {
                 await submitComment();
               }
@@ -401,7 +424,7 @@ const PostDetailScreen = ({ route, navigation }) => {
         );
         return;
       }
-
+      
       // 필터링 통과 시 바로 제출
       await submitComment();
     }
@@ -416,7 +439,7 @@ const PostDetailScreen = ({ route, navigation }) => {
         const db = getFirestore();
         const userRef = doc(db, 'users', user.uid);
         const userDoc = await getDoc(userRef);
-
+        
         let authorName = '사용자';
         if (userDoc.exists()) {
           const userData = userDoc.data();
@@ -424,9 +447,9 @@ const PostDetailScreen = ({ route, navigation }) => {
         } else {
           authorName = user?.email?.split('@')[0] || '사용자';
         }
+        
 
-
-
+        
                 const newComment = {
           id: Date.now().toString(),
           text: commentInput.trim(),
@@ -434,18 +457,18 @@ const PostDetailScreen = ({ route, navigation }) => {
           authorId: user.uid,
           createdAt: new Date().toISOString(),
         };
-
+        
         await addComment(currentPost.id, newComment);
-
+        
         // 현재 포스트 상태도 즉시 업데이트
         setCurrentPost(prev => ({
           ...prev,
           comments: [newComment, ...(Array.isArray(prev.comments) ? prev.comments : [])]
         }));
-
+        
         // 서버에서 푸시 알림을 전송하므로 클라이언트에서는 알림을 생성하지 않음
         // Firestore에 댓글이 추가되면 Cloud Function이 자동으로 알림을 전송합니다.
-
+        
         setCommentInput('');
         Keyboard.dismiss(); // 키보드 숨기기
       } catch (error) {
@@ -478,8 +501,8 @@ const PostDetailScreen = ({ route, navigation }) => {
       '정말로 이 게시글을 삭제하시겠습니까?',
       [
         { text: '취소', style: 'cancel' },
-        {
-          text: '삭제',
+        { 
+          text: '삭제', 
           style: 'destructive',
           onPress: async () => {
             try {
@@ -524,7 +547,7 @@ const PostDetailScreen = ({ route, navigation }) => {
       // 로컬 상태 업데이트
       setCurrentPost(prev => ({
         ...prev,
-        comments: prev.comments.map(comment =>
+        comments: prev.comments.map(comment => 
           comment.id === selectedComment.id ? updatedComment : comment
         )
       }));
@@ -547,8 +570,8 @@ const PostDetailScreen = ({ route, navigation }) => {
       '정말로 이 댓글을 삭제하시겠습니까?',
       [
         { text: '취소', style: 'cancel' },
-        {
-          text: '삭제',
+        { 
+          text: '삭제', 
           style: 'destructive',
           onPress: async () => {
             try {
@@ -590,7 +613,7 @@ const PostDetailScreen = ({ route, navigation }) => {
       // Firestore에서 사용자 프로필 정보 가져오기
       const firestoreService = require('../services/firestoreService').default;
       const userProfile = await firestoreService.getUserProfile(comment.authorId);
-
+      
       if (userProfile) {
         const participant = {
           id: comment.authorId,
@@ -603,7 +626,7 @@ const PostDetailScreen = ({ route, navigation }) => {
           bio: userProfile.bio || null,
           runningProfile: userProfile.runningProfile || null,
         };
-
+        
         navigation.navigate('Participant', { participant });
       } else {
         // 프로필 정보가 없는 경우 기본 정보로 이동
@@ -614,7 +637,7 @@ const PostDetailScreen = ({ route, navigation }) => {
           level: 'beginner',
           joinDate: new Date(),
         };
-
+        
         navigation.navigate('Participant', { participant });
       }
     } catch (error) {
@@ -627,7 +650,7 @@ const PostDetailScreen = ({ route, navigation }) => {
         level: 'beginner',
         joinDate: new Date(),
       };
-
+      
       navigation.navigate('Participant', { participant });
     }
   };
@@ -662,21 +685,21 @@ const PostDetailScreen = ({ route, navigation }) => {
         if (shouldBlockPostAuthor && currentPost.authorId && user?.uid && currentPost.authorId !== user.uid) {
           try {
             setIsBlocking(true);
-
+            
             // Firestore에서 작성자 프로필 정보 가져오기
             const firestoreService = require('../services/firestoreService').default;
             const authorProfile = await firestoreService.getUserProfile(currentPost.authorId);
-
+            
             const authorName = authorProfile?.displayName || currentPost.author || '사용자';
             const authorProfileImage = authorProfile?.photoURL || authorProfile?.profileImage || null;
-
+            
             await blacklistService.blockUser(
               user.uid,
               currentPost.authorId,
               authorName,
               authorProfileImage
             );
-
+            
             Alert.alert(
               '신고 및 차단 완료',
               '신고가 접수되었고 해당 사용자를 차단했습니다.',
@@ -695,7 +718,7 @@ const PostDetailScreen = ({ route, navigation }) => {
         } else {
           Alert.alert('신고 완료', '신고가 접수되었습니다. 검토 후 조치하겠습니다.');
         }
-
+        
         setShowPostReportModal(false);
         setSelectedReportReason('');
         setReportDescription('');
@@ -731,21 +754,21 @@ const PostDetailScreen = ({ route, navigation }) => {
         if (shouldBlockCommentAuthor && selectedComment.authorId && user?.uid && selectedComment.authorId !== user.uid) {
           try {
             setIsBlocking(true);
-
+            
             // Firestore에서 댓글 작성자 프로필 정보 가져오기
             const firestoreService = require('../services/firestoreService').default;
             const commentAuthorProfile = await firestoreService.getUserProfile(selectedComment.authorId);
-
+            
             const commentAuthorName = commentAuthorProfile?.displayName || selectedComment.author || '사용자';
             const commentAuthorProfileImage = commentAuthorProfile?.photoURL || commentAuthorProfile?.profileImage || null;
-
+            
             await blacklistService.blockUser(
               user.uid,
               selectedComment.authorId,
               commentAuthorName,
               commentAuthorProfileImage
             );
-
+            
             Alert.alert(
               '신고 및 차단 완료',
               '신고가 접수되었고 해당 사용자를 차단했습니다.',
@@ -764,7 +787,7 @@ const PostDetailScreen = ({ route, navigation }) => {
         } else {
           Alert.alert('신고 완료', '신고가 접수되었습니다. 검토 후 조치하겠습니다.');
         }
-
+        
         setShowCommentReportModal(false);
         setSelectedComment(null);
         setSelectedReportReason('');
@@ -781,21 +804,24 @@ const PostDetailScreen = ({ route, navigation }) => {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* 헤더 */}
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
+      {/* 헤더 — 수정·삭제·신고는 ⋯ 메뉴 안에 */}
+      <View style={vs.navBar}>
+        <TouchableOpacity
+          style={vs.navButton}
+          onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+          accessibilityLabel="뒤로"
+        >
           <Ionicons name="arrow-back" size={24} color={colors.TEXT} />
         </TouchableOpacity>
-        <View style={styles.headerTitleContainer}>
-          <Text style={styles.headerTitle}>게시글</Text>
-        </View>
-        {!isAuthor ? (
-          <TouchableOpacity style={styles.shareButton} onPress={handlePostReport}>
-            <Ionicons name="alert-circle-outline" size={24} color={colors.TEXT} />
-          </TouchableOpacity>
-        ) : (
-          <View style={styles.shareButton} />
-        )}
+        <TouchableOpacity
+          style={vs.navButton}
+          onPress={() => setShowMenuModal(true)}
+          accessibilityRole="button"
+          accessibilityLabel="게시글 메뉴"
+        >
+          <Ionicons name="ellipsis-horizontal" size={22} color={colors.TEXT} />
+        </TouchableOpacity>
       </View>
 
       <KeyboardAvoidingView
@@ -803,57 +829,40 @@ const PostDetailScreen = ({ route, navigation }) => {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-          {/* 카테고리 */}
-          <View style={styles.categoryContainer}>
-            <View style={styles.categoryBadge}>
-              <Text style={styles.categoryText}>{getCategoryName(currentPost.category)}</Text>
+          <View style={vs.article}>
+            {/* 분류 → 제목 → 작성자 */}
+            <View style={vs.categoryTag}>
+              <Text style={vs.categoryTagText}>{getPostCategoryLabel(currentPost.category)}</Text>
             </View>
-          </View>
 
-          {/* 제목 */}
-          <Text style={styles.title}>{currentPost.title}</Text>
+            <Text style={vs.title}>{currentPost.title}</Text>
 
-          {/* 작성 정보 */}
-          <View style={styles.authorInfo}>
-            <View style={styles.authorSection}>
-              <View style={styles.authorAvatar}>
-                {currentPost.isAnonymous ? (
-                  <Ionicons name="person" size={20} color={colors.TEXT} />
-                ) : authorProfile?.profileImage ? (
+            <View style={vs.authorRow}>
+              <View style={vs.avatar}>
+                {!currentPost.isAnonymous && authorProfile?.profileImage ? (
                   <Image
                     source={{ uri: authorProfile.profileImage }}
-                    style={styles.authorProfileImage}
+                    style={vs.avatarImage}
                     resizeMode="cover"
                   />
                 ) : (
-                  <Ionicons name="person" size={20} color={colors.TEXT} />
+                  <Ionicons name="person" size={16} color={colors.TEXT_SECONDARY} />
                 )}
               </View>
-              <View style={styles.authorDetails}>
-                <Text style={styles.authorText}>
+              <View style={vs.authorBody}>
+                <Text style={vs.authorName} numberOfLines={1}>
                   {currentPost.isAnonymous ? '익명' : (currentPost.author || '작성자')}
                 </Text>
-                <Text style={styles.dateText}>{formatDate(currentPost.createdAt)}</Text>
+                <Text style={vs.metaText}>{formatDate(currentPost.createdAt)}</Text>
               </View>
             </View>
-            {isAuthor && (
-              <TouchableOpacity
-                style={styles.moreButton}
-                onPress={() => setShowMenuModal(true)}
-              >
-                <Ionicons name="ellipsis-horizontal" size={20} color={colors.TEXT_SECONDARY} />
-              </TouchableOpacity>
-            )}
-          </View>
 
-          {/* 내용 */}
-          <View style={styles.contentSection}>
-            <Text style={styles.contentText}>{currentPost.content}</Text>
+            <Text style={vs.body}>{currentPost.content}</Text>
           </View>
 
           {/* 이미지들 - 작성자가 본인 게시글을 볼 때만 표시 */}
           {isAuthor && currentPost.images && currentPost.images.length > 0 && (
-            <View style={styles.imagesSection}>
+            <View style={[styles.imagesSection, { marginTop: 12, marginBottom: 0 }]}>
               <View style={styles.imageGrid}>
                 {currentPost.images.map((image, index) => (
                   <Image
@@ -867,56 +876,47 @@ const PostDetailScreen = ({ route, navigation }) => {
             </View>
           )}
 
-          {/* 해시태그 */}
-          {currentPost.hashtags && currentPost.hashtags.length > 0 && (
-            <View style={styles.hashtagSection}>
-              <View style={styles.hashtagContainer}>
+          <View style={vs.article}>
+            {/* 해시태그 · 위치 */}
+            {((currentPost.hashtags && parseHashtags(currentPost.hashtags).length > 0) || !!currentPost.location) && (
+              <View style={vs.tagsLine}>
                 {parseHashtags(currentPost.hashtags).map((tag, index) => (
-                  <View key={index} style={styles.hashtagBadge}>
-                    <Text style={styles.hashtagText}>#{tag}</Text>
-                  </View>
+                  <Text key={index} style={vs.tagText}>#{tag}</Text>
                 ))}
+                {!!currentPost.location && (
+                  <View style={vs.locationChip}>
+                    <Ionicons name="location-outline" size={13} color={colors.TEXT_SECONDARY} />
+                    <Text style={vs.tagText}>{currentPost.location}</Text>
+                  </View>
+                )}
               </View>
-            </View>
-          )}
+            )}
 
-          {/* 위치 */}
-          {currentPost.location && (
-            <View style={styles.locationSection}>
-              <View style={styles.locationContainer}>
-                <Ionicons name="location" size={16} color={colors.PRIMARY} />
-                <Text style={styles.locationText}>{currentPost.location}</Text>
-              </View>
-            </View>
-          )}
-
-          {/* 액션 버튼들 */}
-          <View style={styles.actionSection}>
-            <View style={styles.actionButtons}>
-              <TouchableOpacity style={styles.actionButton} onPress={handleLike}>
+            {/* 좋아요 · 댓글 수 */}
+            <View style={vs.actions}>
+              <TouchableOpacity
+                style={[vs.actionPill, isLiked && vs.actionPillOn]}
+                onPress={handleLike}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isLiked }}
+                accessibilityLabel={`좋아요 ${currentPost.likes?.length || 0}개`}
+              >
                 <Ionicons
-                  name={isLiked ? "heart" : "heart-outline"}
-                  size={24}
-                  color={isLiked ? colors.ERROR : colors.TEXT_SECONDARY}
+                  name={isLiked ? 'heart' : 'heart-outline'}
+                  size={16}
+                  color={isLiked ? colors.ERROR : colors.TEXT_SECONDARY_STRONG}
                 />
-                <Text style={[styles.actionText, isLiked && styles.actionTextActive]}>
-                  {currentPost.likes?.length || 0}
+                <Text style={vs.actionPillText}>{currentPost.likes?.length || 0}</Text>
+              </TouchableOpacity>
+              <View style={vs.actionPill}>
+                <Ionicons name="chatbubble-outline" size={15} color={colors.TEXT_SECONDARY_STRONG} />
+                <Text style={vs.actionPillText}>
+                  댓글 {Array.isArray(currentPost.comments) ? currentPost.comments.length : 0}
                 </Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.actionButton}>
-                <Ionicons name="chatbubble-outline" size={24} color={colors.TEXT_SECONDARY} />
-                <Text style={styles.actionText}>{Array.isArray(currentPost.comments) ? currentPost.comments.length : 0}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.actionButton}>
-                <Ionicons name="bookmark-outline" size={24} color={colors.TEXT_SECONDARY} />
-              </TouchableOpacity>
+              </View>
             </View>
 
-
-          </View>
-
-          {/* 댓글 섹션 */}
-          <View style={styles.commentsSection}>
+            {/* 댓글 */}
             {(() => {
               // 차단된 사용자의 댓글 필터링
               const blockedUserIds = blacklist.map(blocked => blocked.blockedUserId);
@@ -929,51 +929,71 @@ const PostDetailScreen = ({ route, navigation }) => {
 
               return (
                 <>
-                  <Text style={styles.commentsTitle}>댓글 {filteredComments.length}개</Text>
+                  <Text style={vs.commentsTitle}>댓글 {filteredComments.length}</Text>
 
                   {filteredComments.length > 0 ? (
-                    <View style={styles.commentsList}>
-                      {filteredComments.map((comment) => (
-                  <TouchableOpacity
-                    key={comment.id}
-                    style={styles.commentItem}
-                    onLongPress={() => handleCommentReport(comment)}
-                    activeOpacity={0.7}
-                  >
-                    <View style={styles.commentHeader}>
-                      <View style={styles.commentAuthorSection}>
-                        {comment.authorId && comment.authorId !== user?.uid ? (
-                          <TouchableOpacity
-                            onPress={() => handleCommentAuthorPress(comment)}
-                            activeOpacity={0.7}
-                          >
-                            <Text style={styles.commentAuthor}>{comment.author}</Text>
-                          </TouchableOpacity>
-                        ) : (
-                          <Text style={styles.commentAuthor}>{comment.author}</Text>
-                        )}
-                        <Text style={styles.commentDate}>
-                          {formatDate(comment.createdAt)}
-                        </Text>
-                      </View>
-                      {comment.authorId === user?.uid && (
+                    filteredComments.map((comment) => {
+                      // 익명 글에서는 글쓴이 표시를 붙이지 않는다 (누가 썼는지 드러나므로)
+                      const isPostAuthorComment = !currentPost.isAnonymous
+                        && !!comment.authorId
+                        && comment.authorId === currentPost.authorId;
+                      return (
                         <TouchableOpacity
-                          style={styles.commentMenuButton}
-                          onPress={() => handleCommentMenu(comment)}
+                          key={comment.id}
+                          style={vs.commentRow}
+                          onLongPress={() => handleCommentReport(comment)}
+                          activeOpacity={0.7}
                         >
-                          <Ionicons name="ellipsis-horizontal" size={16} color={colors.TEXT_SECONDARY} />
+                          <View style={vs.avatar}>
+                            {commentAvatars[comment.authorId] ? (
+                              <Image
+                                source={{ uri: commentAvatars[comment.authorId] }}
+                                style={vs.avatarImage}
+                                resizeMode="cover"
+                              />
+                            ) : (
+                              <Ionicons name="person" size={16} color={colors.TEXT_SECONDARY} />
+                            )}
+                          </View>
+                          <View style={vs.commentBody}>
+                            <View style={vs.commentHead}>
+                              {comment.authorId && comment.authorId !== user?.uid ? (
+                                <TouchableOpacity
+                                  onPress={() => handleCommentAuthorPress(comment)}
+                                  activeOpacity={0.7}
+                                >
+                                  <Text style={vs.commentAuthor}>{comment.author}</Text>
+                                </TouchableOpacity>
+                              ) : (
+                                <Text style={vs.commentAuthor}>{comment.author}</Text>
+                              )}
+                              {isPostAuthorComment && (
+                                <View style={vs.authorTag}>
+                                  <Text style={vs.authorTagText}>글쓴이</Text>
+                                </View>
+                              )}
+                              <Text style={vs.metaText}>{formatDate(comment.createdAt)}</Text>
+                            </View>
+                            <Text style={vs.commentText}>{comment.text}</Text>
+                          </View>
+                          {comment.authorId === user?.uid && (
+                            <TouchableOpacity
+                              style={vs.commentMenuButton}
+                              onPress={() => handleCommentMenu(comment)}
+                              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                              accessibilityRole="button"
+                              accessibilityLabel="댓글 메뉴"
+                            >
+                              <Ionicons name="ellipsis-horizontal" size={16} color={colors.TEXT_SECONDARY} />
+                            </TouchableOpacity>
+                          )}
                         </TouchableOpacity>
-                      )}
-                    </View>
-                        <Text style={styles.commentText}>{comment.text}</Text>
-                      </TouchableOpacity>
-                    ))}
-                    </View>
+                      );
+                    })
                   ) : (
-                    <View style={styles.emptyComments}>
-                      <Ionicons name="chatbubble-outline" size={48} color={colors.TEXT_SECONDARY} />
-                      <Text style={styles.emptyCommentsText}>아직 댓글이 없습니다</Text>
-                      <Text style={styles.emptyCommentsSubtext}>첫 번째 댓글을 남겨보세요!</Text>
+                    <View style={vs.emptyComments}>
+                      <Text style={vs.emptyCommentsTitle}>아직 댓글이 없어요</Text>
+                      <Text style={vs.metaText}>첫 번째 댓글을 남겨 보세요.</Text>
                     </View>
                   )}
                 </>
@@ -986,31 +1006,31 @@ const PostDetailScreen = ({ route, navigation }) => {
         </ScrollView>
 
         {/* 댓글 입력창 */}
-        <View style={styles.commentInputContainer}>
-          <View style={styles.commentInputWrapper}>
-            <TextInput
-              style={styles.commentInput}
-              placeholder="댓글을 입력하세요..."
-              placeholderTextColor={colors.TEXT_SECONDARY}
-              value={commentInput}
-              onChangeText={setCommentInput}
-              multiline
-              maxLength={500}
+        <View style={vs.inputBar}>
+          <TextInput
+            style={vs.inputField}
+            placeholder="댓글을 남겨 보세요"
+            placeholderTextColor={colors.TEXT_SECONDARY}
+            value={commentInput}
+            onChangeText={setCommentInput}
+            multiline
+            maxLength={500}
+          />
+          <TouchableOpacity
+            style={[vs.sendButton, !commentInput.trim() && vs.sendButtonDisabled]}
+            onPress={handleComment}
+            disabled={!commentInput.trim()}
+            accessibilityRole="button"
+            accessibilityLabel="댓글 등록"
+          >
+            <Ionicons
+              name="arrow-up"
+              size={20}
+              color={commentInput.trim() ? colors.ON_PRIMARY : colors.TEXT_SECONDARY}
             />
-            <TouchableOpacity
-              style={[styles.commentButton, !commentInput.trim() && styles.commentButtonDisabled]}
-              onPress={handleComment}
-              disabled={!commentInput.trim()}
-            >
-              <Ionicons
-                name="send"
-                size={20}
-                color={commentInput.trim() ? colors.PRIMARY : colors.TEXT_SECONDARY}
-              />
-            </TouchableOpacity>
-          </View>
-                  </View>
-        </KeyboardAvoidingView>
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
 
         {/* 3점 메뉴 모달 */}
         <Modal
@@ -1028,7 +1048,7 @@ const PostDetailScreen = ({ route, navigation }) => {
                 },
               ]}
             >
-              <TouchableOpacity
+              <TouchableOpacity 
                 style={StyleSheet.absoluteFill}
                 activeOpacity={1}
                 onPress={() => setShowMenuModal(false)}
@@ -1036,20 +1056,35 @@ const PostDetailScreen = ({ route, navigation }) => {
             </Animated.View>
             <View style={styles.bottomModalContainer}>
               <View style={styles.bottomModal}>
-                <TouchableOpacity
-                  style={styles.bottomMenuItem}
-                  onPress={handleEditPost}
-                >
-                  <Text style={styles.bottomMenuItemText}>수정</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.bottomMenuItem}
-                  onPress={handleDeletePost}
-                >
-                  <Text style={[styles.bottomMenuItemText, styles.bottomMenuItemTextDelete]}>삭제</Text>
-                </TouchableOpacity>
+                {isAuthor ? (
+                  <>
+                    <TouchableOpacity
+                      style={styles.bottomMenuItem}
+                      onPress={handleEditPost}
+                    >
+                      <Text style={styles.bottomMenuItemText}>수정</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.bottomMenuItem}
+                      onPress={handleDeletePost}
+                    >
+                      <Text style={[styles.bottomMenuItemText, styles.bottomMenuItemTextDelete]}>삭제</Text>
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  <TouchableOpacity
+                    style={styles.bottomMenuItem}
+                    onPress={() => {
+                      // 메뉴 창이 닫힌 뒤에 신고 창을 연다 (창 두 개가 겹치지 않도록)
+                      setShowMenuModal(false);
+                      setTimeout(handlePostReport, 300);
+                    }}
+                  >
+                    <Text style={[styles.bottomMenuItemText, styles.bottomMenuItemTextDelete]}>신고</Text>
+                  </TouchableOpacity>
+                )}
                 <View style={styles.bottomModalSeparator} />
-                <TouchableOpacity
+                <TouchableOpacity 
                   style={styles.bottomMenuItem}
                   onPress={() => setShowMenuModal(false)}
                 >
@@ -1076,7 +1111,7 @@ const PostDetailScreen = ({ route, navigation }) => {
                 },
               ]}
             >
-              <TouchableOpacity
+              <TouchableOpacity 
                 style={StyleSheet.absoluteFill}
                 activeOpacity={1}
                 onPress={() => setShowCommentMenuModal(false)}
@@ -1084,20 +1119,20 @@ const PostDetailScreen = ({ route, navigation }) => {
             </Animated.View>
             <View style={styles.bottomModalContainer}>
               <View style={styles.bottomModal}>
-                <TouchableOpacity
+                <TouchableOpacity 
                   style={styles.bottomMenuItem}
                   onPress={handleEditComment}
                 >
                   <Text style={styles.bottomMenuItemText}>수정</Text>
                 </TouchableOpacity>
-                <TouchableOpacity
+                <TouchableOpacity 
                   style={styles.bottomMenuItem}
                   onPress={handleDeleteComment}
                 >
                   <Text style={[styles.bottomMenuItemText, styles.bottomMenuItemTextDelete]}>삭제</Text>
                 </TouchableOpacity>
                 <View style={styles.bottomModalSeparator} />
-                <TouchableOpacity
+                <TouchableOpacity 
                   style={styles.bottomMenuItem}
                   onPress={() => setShowCommentMenuModal(false)}
                 >
@@ -1139,13 +1174,13 @@ const PostDetailScreen = ({ route, navigation }) => {
               autoFocus
             />
             <View style={styles.editCommentActions}>
-              <TouchableOpacity
+              <TouchableOpacity 
                 style={styles.cancelButton}
                 onPress={() => setShowCommentEditModal(false)}
               >
                 <Text style={styles.cancelButtonText}>취소</Text>
               </TouchableOpacity>
-              <TouchableOpacity
+              <TouchableOpacity 
                 style={[styles.updateButton, !editCommentText.trim() && styles.updateButtonDisabled]}
                 onPress={handleUpdateComment}
                 disabled={!editCommentText.trim()}
@@ -1175,7 +1210,7 @@ const PostDetailScreen = ({ route, navigation }) => {
                 },
               ]}
             >
-              <TouchableOpacity
+              <TouchableOpacity 
                 style={StyleSheet.absoluteFill}
                 activeOpacity={1}
                 onPress={() => setShowPostReportModal(false)}
@@ -1237,13 +1272,13 @@ const PostDetailScreen = ({ route, navigation }) => {
                   )}
                 </ScrollView>
                 <View style={styles.reportModalActions}>
-                  <TouchableOpacity
+                  <TouchableOpacity 
                     style={styles.reportCancelButton}
                     onPress={() => setShowPostReportModal(false)}
                   >
                     <Text style={styles.reportCancelButtonText}>취소</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity
+                  <TouchableOpacity 
                     style={[styles.reportSubmitButton, (!selectedReportReason || isBlocking) && styles.reportSubmitButtonDisabled]}
                     onPress={handleSubmitPostReport}
                     disabled={!selectedReportReason || isBlocking}
@@ -1274,7 +1309,7 @@ const PostDetailScreen = ({ route, navigation }) => {
                 },
               ]}
             >
-              <TouchableOpacity
+              <TouchableOpacity 
                 style={StyleSheet.absoluteFill}
                 activeOpacity={1}
                 onPress={() => setShowCommentReportModal(false)}
@@ -1336,13 +1371,13 @@ const PostDetailScreen = ({ route, navigation }) => {
                   )}
                 </ScrollView>
                 <View style={styles.reportModalActions}>
-                  <TouchableOpacity
+                  <TouchableOpacity 
                     style={styles.reportCancelButton}
                     onPress={() => setShowCommentReportModal(false)}
                   >
                     <Text style={styles.reportCancelButtonText}>취소</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity
+                  <TouchableOpacity 
                     style={[styles.reportSubmitButton, (!selectedReportReason || isBlocking) && styles.reportSubmitButtonDisabled]}
                     onPress={handleSubmitCommentReport}
                     disabled={!selectedReportReason || isBlocking}
@@ -1360,130 +1395,245 @@ const PostDetailScreen = ({ route, navigation }) => {
     );
   };
 
+// 게시글 본문·댓글 스타일 (확정안: design/community-tab-redesign/README.md). 메뉴·신고 창은 아래 createStyles 를 쓴다.
+// 밝은 테마에서는 시안 글자가 잘 안 보여 시안은 바탕에만 쓴다.
+const createViewStyles = (colors, isDark) => {
+  const cardBg = isDark ? colors.CARD : colors.SURFACE;
+  const raisedBg = isDark ? colors.SURFACE : colors.BORDER;
+  const tintBg = colors.PRIMARY + '29';
+
+  return StyleSheet.create({
+    navBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.BORDER,
+    },
+    navButton: {
+      padding: 8,
+    },
+    article: {
+      paddingHorizontal: 16,
+      paddingTop: 14,
+    },
+    categoryTag: {
+      alignSelf: 'flex-start',
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 6,
+      backgroundColor: tintBg,
+    },
+    categoryTagText: {
+      fontSize: 12,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    title: {
+      marginTop: 8,
+      marginBottom: 12,
+      fontSize: 20,
+      lineHeight: 28,
+      fontFamily: 'Pretendard-Bold',
+      color: colors.TEXT,
+    },
+    authorRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 9,
+    },
+    avatar: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: raisedBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
+    },
+    avatarImage: {
+      width: 32,
+      height: 32,
+    },
+    authorBody: {
+      flex: 1,
+      minWidth: 0,
+    },
+    authorName: {
+      fontSize: 13,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+    },
+    metaText: {
+      fontSize: 12,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+    },
+    body: {
+      marginTop: 14,
+      fontSize: 15,
+      lineHeight: 24,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    tagsLine: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      columnGap: 8,
+      rowGap: 4,
+    },
+    tagText: {
+      fontSize: 13,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+    },
+    locationChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+    },
+    actions: {
+      flexDirection: 'row',
+      gap: 8,
+      marginTop: 14,
+      paddingBottom: 14,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.BORDER,
+    },
+    actionPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 17,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+    },
+    actionPillOn: {
+      backgroundColor: tintBg,
+      borderColor: 'transparent',
+    },
+    actionPillText: {
+      fontSize: 13,
+      fontFamily: 'Pretendard-Medium',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+
+    // 댓글
+    commentsTitle: {
+      marginTop: 14,
+      marginBottom: 4,
+      fontSize: 15,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+    },
+    commentRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 9,
+      paddingVertical: 10,
+    },
+    commentBody: {
+      flex: 1,
+      minWidth: 0,
+    },
+    commentHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    commentAuthor: {
+      fontSize: 13,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+    },
+    authorTag: {
+      paddingHorizontal: 5,
+      paddingVertical: 1,
+      borderRadius: 6,
+      backgroundColor: raisedBg,
+    },
+    authorTagText: {
+      fontSize: 10,
+      fontFamily: 'Pretendard-Bold',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    commentText: {
+      marginTop: 3,
+      fontSize: 14,
+      lineHeight: 21,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    commentMenuButton: {
+      padding: 4,
+    },
+    emptyComments: {
+      alignItems: 'center',
+      gap: 4,
+      paddingVertical: 28,
+    },
+    emptyCommentsTitle: {
+      fontSize: 14,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+
+    // 댓글 입력칸
+    inputBar: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      backgroundColor: colors.BACKGROUND,
+      borderTopWidth: 1,
+      borderTopColor: colors.BORDER,
+    },
+    inputField: {
+      flex: 1,
+      minHeight: 42,
+      maxHeight: 100,
+      paddingHorizontal: 14,
+      paddingTop: 11,
+      paddingBottom: 11,
+      borderRadius: 21,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: cardBg,
+      color: colors.TEXT,
+      fontSize: 15,
+      fontFamily: 'Pretendard-Regular',
+    },
+    sendButton: {
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: colors.PRIMARY,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    sendButtonDisabled: {
+      backgroundColor: raisedBg,
+    },
+  });
+};
+
 const createStyles = (colors) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.BACKGROUND,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-    borderBottomWidth: 0.25,
-    borderBottomColor: colors.BORDER,
-    position: 'relative',
-  },
-  backButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerTitleContainer: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: -1,
-  },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: '600',
-    color: colors.TEXT,
-  },
-  shareButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   keyboardAvoidingView: {
     flex: 1,
   },
   content: {
     flex: 1,
-  },
-  categoryContainer: {
-    marginHorizontal: 16,
-    marginTop: 20,
-    marginBottom: 16,
-  },
-  categoryBadge: {
-    alignSelf: 'flex-start',
-    backgroundColor: colors.PRIMARY + '20',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-  },
-  categoryText: {
-    fontSize: 14,
-    color: colors.PRIMARY,
-    fontWeight: '600',
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-    marginHorizontal: 16,
-    marginBottom: 20,
-    lineHeight: 32,
-  },
-  authorInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginHorizontal: 16,
-    marginBottom: 24,
-  },
-  authorSection: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  authorAvatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.CARD,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  authorProfileImage: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-  },
-  authorDetails: {
-    flex: 1,
-  },
-  authorText: {
-    fontSize: 16,
-    color: colors.TEXT,
-    fontWeight: '500',
-    marginBottom: 2,
-  },
-  dateText: {
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-  },
-  moreButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  contentSection: {
-    marginHorizontal: 16,
-    marginBottom: 24,
-  },
-  contentText: {
-    fontSize: 16,
-    color: colors.TEXT,
-    lineHeight: 24,
   },
   imagesSection: {
     marginHorizontal: 16,
@@ -1499,157 +1649,7 @@ const createStyles = (colors) => StyleSheet.create({
     height: 120,
     borderRadius: 12,
   },
-  hashtagSection: {
-    marginHorizontal: 16,
-    marginBottom: 24,
-  },
-  hashtagContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  hashtagBadge: {
-    backgroundColor: colors.PRIMARY + '20',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-  },
-  hashtagText: {
-    fontSize: 14,
-    color: colors.PRIMARY,
-    fontWeight: '500',
-  },
-  locationSection: {
-    marginHorizontal: 16,
-    marginBottom: 24,
-  },
-  locationContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.CARD,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  locationText: {
-    fontSize: 16,
-    color: colors.TEXT,
-    marginLeft: 8,
-  },
-  actionSection: {
-    marginHorizontal: 16,
-    marginBottom: 24,
-    paddingTop: 16,
-    borderTopWidth: 0.25,
-    borderTopColor: colors.BORDER,
-  },
-  actionButtons: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 24,
-  },
-  actionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  actionText: {
-    fontSize: 16,
-    color: colors.TEXT_SECONDARY,
-    fontWeight: '500',
-  },
-  actionTextActive: {
-    color: colors.ERROR,
-  },
 
-  commentsSection: {
-    marginHorizontal: 16,
-    marginBottom: 24,
-  },
-  commentsTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.TEXT,
-    marginBottom: 16,
-  },
-  commentsList: {
-    gap: 16,
-  },
-  commentItem: {
-    backgroundColor: colors.CARD,
-    borderRadius: 12,
-    padding: 16,
-  },
-  commentHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  commentAuthor: {
-    fontSize: 14,
-    color: colors.TEXT,
-    fontWeight: '500',
-  },
-  commentDate: {
-    fontSize: 12,
-    color: colors.TEXT_SECONDARY,
-    marginTop: 2,
-    opacity: 0.8,
-  },
-  commentText: {
-    fontSize: 14,
-    color: colors.TEXT,
-    lineHeight: 20,
-  },
-  emptyComments: {
-    alignItems: 'center',
-    paddingVertical: 40,
-  },
-  emptyCommentsText: {
-    fontSize: 16,
-    color: colors.TEXT_SECONDARY,
-    marginTop: 12,
-    fontWeight: '500',
-  },
-  emptyCommentsSubtext: {
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-    marginTop: 4,
-  },
-  commentInputContainer: {
-    backgroundColor: colors.BACKGROUND,
-    borderTopWidth: 0.25,
-    borderTopColor: colors.BORDER,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  commentInputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    backgroundColor: colors.CARD,
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    gap: 8,
-  },
-  commentInput: {
-    flex: 1,
-    fontSize: 16,
-    color: colors.TEXT,
-    maxHeight: 100,
-    paddingVertical: 8,
-  },
-  commentButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  commentButtonDisabled: {
-    opacity: 0.5,
-  },
   bottomSpacing: {
     height: 40,
   },
@@ -1690,17 +1690,6 @@ const createStyles = (colors) => StyleSheet.create({
   bottomModalSeparator: {
     height: 8,
     backgroundColor: colors.BACKGROUND,
-  },
-  commentAuthorSection: {
-    flex: 1,
-    flexDirection: 'column',
-    gap: 2,
-  },
-  commentMenuButton: {
-    width: 24,
-    height: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   editCommentModal: {
     backgroundColor: colors.BACKGROUND,
@@ -1915,4 +1904,4 @@ const createStyles = (colors) => StyleSheet.create({
   },
 });
 
-export default PostDetailScreen;
+export default PostDetailScreen; 

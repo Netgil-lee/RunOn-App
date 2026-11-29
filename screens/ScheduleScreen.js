@@ -20,6 +20,7 @@ import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context'
 import { getTabBarSpace } from '../constants/layout';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
+import EmptyStateIcon from '../components/EmptyStateIcon';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Picker } from '@react-native-picker/picker';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
@@ -994,7 +995,7 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
         >
           {userCreatedEvents.filter(event => event.status !== 'ended').length === 0 ? (
             <View style={styles.emptyState}>
-              <Ionicons name="create-outline" size={80} color={colors.TEXT} />
+              <EmptyStateIcon name="noCreated" size={80} />
               <Text style={styles.emptyTitle}>생성한 모임이 없어요</Text>
               <Text style={styles.emptySubtitle}>
                 새로운 러닝 모임을 만들어보세요!
@@ -1055,7 +1056,7 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
         >
           {userJoinedEvents.filter(event => event.status !== 'ended').length === 0 ? (
             <View style={styles.emptyState}>
-              <Ionicons name="people-outline" size={80} color={colors.TEXT} />
+              <EmptyStateIcon name="noJoined" size={80} />
               <Text style={styles.emptyTitle}>참여한 모임이 없어요</Text>
               <Text style={styles.emptySubtitle}>
                 다른 사람들의 러닝 모임에 참여해보세요!
@@ -1110,7 +1111,7 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
             (event.participants && event.participants.includes(user?.uid))
           ).length === 0 ? (
             <View style={styles.emptyState}>
-              <Ionicons name="checkmark-circle-outline" size={80} color={colors.TEXT} />
+              <EmptyStateIcon name="noEnded" size={80} />
               <Text style={styles.emptyTitle}>종료된 모임이 없어요</Text>
               <Text style={styles.emptySubtitle}>
                 모임이 종료되면 여기에서 확인할 수 있습니다.
@@ -1733,6 +1734,7 @@ const ScheduleCard = ({ event, onEdit, onDelete, onPress, onEndedLongPress, isCr
       }),
     ]).start(() => {
       setShowActionModal(false);
+      
       if (typeof afterClose === 'function') {
         afterClose();
       }

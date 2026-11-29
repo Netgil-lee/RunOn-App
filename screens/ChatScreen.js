@@ -23,29 +23,32 @@ import { useNotificationSettings } from '../contexts/NotificationSettingsContext
 import firestoreService from '../services/firestoreService';
 import pushNotificationService from '../services/pushNotificationService';
 import { useTheme } from '../contexts/ThemeContext';
+import { parseEventStart } from '../utils/eventDateTime';
+import { formatMyEventWhen } from '../utils/myEventList';
+import { toDate, formatClock, formatDayDivider, isSameDay } from '../utils/communityList';
 
 const ChatScreen = ({ route, navigation }) => {
   const { chatRoom: initialChatRoom, returnToCommunity } = route.params;
   const { colors, isDark } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
   const statusBarPadding = Platform.OS === 'android' ? insets.top : 0;
-  const {
-    addChatMessage,
-    handleChatRoomClick,
-    allEvents,
+  const { 
+    addChatMessage, 
+    handleChatRoomClick, 
+    allEvents, 
     chatRooms,
-    addConsecutiveInfoToMessages
+    addConsecutiveInfoToMessages 
   } = useEvents();
-
+  
   // 실시간 채팅방 데이터 사용
   const chatRoom = chatRooms.find(room => room.id === initialChatRoom.id) || initialChatRoom;
-
+  
   // 모임 데이터에서 실제 참여자 수 가져오기
   const event = allEvents.find(e => e.id === chatRoom.eventId);
-  const actualParticipantCount = event?.participants ?
-    (Array.isArray(event.participants) ? event.participants.length : event.participants) :
+  const actualParticipantCount = event?.participants ? 
+    (Array.isArray(event.participants) ? event.participants.length : event.participants) : 
     (Array.isArray(chatRoom.participants) ? chatRoom.participants.length : 1);
   const { createChatNotification } = useCommunity();
   const { isNotificationTypeEnabled } = useNotificationSettings();
@@ -54,12 +57,25 @@ const ChatScreen = ({ route, navigation }) => {
   const [showParticipantsModal, setShowParticipantsModal] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(true);
   const flatListRef = useRef(null);
-
+  
   // 채팅방 진입 시 알림 해제 (한 번만 실행)
   useEffect(() => {
     handleChatRoomClick(chatRoom.id);
     console.log(`✅ ChatScreen 진입 - 채팅방 ${chatRoom.id} 알림 해제`);
   }, [chatRoom.id]); // chatRoom.id만 의존성으로 사용
+
+  // 발신자 프로필 조회 결과(Promise)를 사람별로 기억한다. 화면을 나가면 사라진다
+  const senderProfileCache = useRef(new Map());
+  const getSenderProfile = (senderId) => {
+    const cache = senderProfileCache.current;
+    if (!cache.has(senderId)) {
+      const request = firestoreService.getUserProfile(senderId);
+      // 실패한 조회는 기억하지 않아 다음 메시지 갱신 때 다시 시도한다
+      request.then((profile) => { if (!profile) cache.delete(senderId); }, () => cache.delete(senderId));
+      cache.set(senderId, request);
+    }
+    return cache.get(senderId);
+  };
 
   // Firestore에서 메시지 실시간 불러오기
   useEffect(() => {
@@ -70,29 +86,29 @@ const ChatScreen = ({ route, navigation }) => {
     }
 
     console.log('🔍 ChatScreen - 메시지 실시간 구독 시작:', chatRoom.id);
-
+    
     const unsubscribe = firestoreService.onChatMessagesSnapshot(chatRoom.id, async (snapshot) => {
       const firestoreMessages = [];
-
+      
       // 각 메시지에 발신자 프로필 정보 추가
       for (const doc of snapshot.docs) {
         const messageData = doc.data();
-
+        
         // 발신자 프로필 정보 가져오기 - '나'인 경우 실제 닉네임으로 교체
         let senderProfileImage = null;
         let senderName = messageData.sender || '익명';
-
+        
         try {
           if (messageData.senderId) {
-            const userProfile = await firestoreService.getUserProfile(messageData.senderId);
+            const userProfile = await getSenderProfile(messageData.senderId);
             if (userProfile) {
               senderProfileImage = userProfile.profileImage || null;
-
+              
               // '나'인 경우 실제 닉네임으로 교체
               if (messageData.sender === '나') {
-                senderName = userProfile.profile?.nickname ||
-                            userProfile.profile?.displayName ||
-                            userProfile.displayName ||
+                senderName = userProfile.profile?.nickname || 
+                            userProfile.profile?.displayName || 
+                            userProfile.displayName || 
                             '사용자';
                 console.log('🔍 ChatScreen - 기존 메시지 sender 교체:', {
                   original: messageData.sender,
@@ -101,9 +117,9 @@ const ChatScreen = ({ route, navigation }) => {
                   messageId: doc.id
                 });
               } else {
-                senderName = userProfile.profile?.nickname ||
-                            userProfile.profile?.displayName ||
-                            messageData.sender ||
+                senderName = userProfile.profile?.nickname || 
+                            userProfile.profile?.displayName || 
+                            messageData.sender || 
                             '익명';
               }
             }
@@ -111,7 +127,7 @@ const ChatScreen = ({ route, navigation }) => {
         } catch (error) {
           console.warn('⚠️ 메시지 발신자 프로필 조회 실패:', messageData.senderId, error);
         }
-
+        
         const processedMessage = {
           id: doc.id,
           text: messageData.text || '',
@@ -121,16 +137,16 @@ const ChatScreen = ({ route, navigation }) => {
           timestamp: messageData.timestamp?.toDate?.() || messageData.timestamp || new Date(),
           type: messageData.senderId === user?.uid ? 'sent' : 'received'
         };
-
+        
         firestoreMessages.push(processedMessage);
       }
-
+      
       // 시간순으로 정렬
       firestoreMessages.sort((a, b) => a.timestamp - b.timestamp);
-
+      
       // 메시지 연속성 정보 추가
       const messagesWithConsecutiveInfo = addConsecutiveInfoToMessages(firestoreMessages);
-
+      
       setMessages(messagesWithConsecutiveInfo);
       setLoadingMessages(false);
       console.log('✅ ChatScreen - 메시지 로드 완료:', {
@@ -196,7 +212,7 @@ const ChatScreen = ({ route, navigation }) => {
             try {
               console.log('🔍 참여자 프로필 조회 중:', participantId);
               const userProfile = await firestoreService.getUserProfile(participantId);
-
+              
               if (userProfile) {
                 const participantInfo = {
                   id: participantId,
@@ -205,14 +221,14 @@ const ChatScreen = ({ route, navigation }) => {
                   joinDate: event.createdAt || new Date(),
                   isHost: event.organizerId === participantId
                 };
-
+                
                 console.log('✅ 참여자 프로필 조회 성공:', {
                   participantId,
                   name: participantInfo.name,
                   isHost: participantInfo.isHost,
                   organizerId: event.organizerId
                 });
-
+                
                 return participantInfo;
               } else {
                 console.warn('⚠️ 참여자 프로필을 찾을 수 없음:', participantId);
@@ -264,19 +280,19 @@ const ChatScreen = ({ route, navigation }) => {
     // 사용자 프로필 정보 가져오기
     let senderName = '사용자';  // 기본값을 '나'에서 '사용자'로 변경
     let senderProfileImage = null;
-
+    
     try {
       console.log('🔍 ChatScreen - sendMessage에서 사용자 프로필 조회 시작:', user.uid);
       const userProfile = await firestoreService.getUserProfile(user.uid);
       if (userProfile) {
         // 온보딩/프로필에서 입력한 닉네임을 우선적으로 사용
-        senderName = userProfile.profile?.nickname ||
+        senderName = userProfile.profile?.nickname || 
                     userProfile.profile?.displayName ||
-                    userProfile.displayName ||
-                    user?.email?.split('@')[0] ||
+                    userProfile.displayName || 
+                    user?.email?.split('@')[0] || 
                     '사용자';
         senderProfileImage = userProfile.profileImage || null;
-
+        
         console.log('✅ ChatScreen - sendMessage에서 senderName 결정:', {
           uid: user.uid,
           profileNickname: userProfile.profile?.nickname,
@@ -301,23 +317,23 @@ const ChatScreen = ({ route, navigation }) => {
 
     try {
       console.log('🔍 ChatScreen - 메시지 전송 시작:', messageData);
-
+      
       // Firestore에 메시지 저장
       await firestoreService.sendMessage(chatRoom.id, messageData);
-
+      
       // 채팅방의 다른 참여자들에게 알림 전송
       if (chatRoom.participants && Array.isArray(chatRoom.participants)) {
-        const otherParticipants = chatRoom.participants.filter(participantId =>
+        const otherParticipants = chatRoom.participants.filter(participantId => 
           participantId !== user.uid
         );
-
+        
         // 서버에서 푸시 알림을 전송하므로 클라이언트에서는 전송하지 않음
         // Firestore에 메시지가 저장되면 Cloud Function이 자동으로 알림을 전송합니다.
       }
-
+      
       console.log('✅ ChatScreen - 메시지 전송 완료');
       setNewMessage('');
-
+      
       // 자동 스크롤
       setTimeout(() => {
         flatListRef.current?.scrollToEnd({ animated: true });
@@ -328,18 +344,47 @@ const ChatScreen = ({ route, navigation }) => {
     }
   };
 
+  // 날짜 구분선이 있으므로 메시지에는 시각만 보여준다
   const formatTime = (timestamp) => {
-    const now = new Date();
-    const messageTime = new Date(timestamp);
-    const diffInMinutes = Math.floor((now - messageTime) / (1000 * 60));
-
-    if (diffInMinutes < 1) return '방금 전';
-    if (diffInMinutes < 60) return `${diffInMinutes}분 전`;
-    if (diffInMinutes < 1440) return `${Math.floor(diffInMinutes / 60)}시간 전`;
-    return messageTime.toLocaleDateString('ko-KR', { month: 'short', day: 'numeric' });
+    const date = toDate(timestamp);
+    return date ? formatClock(date) : '';
   };
 
-  const renderMessage = ({ item, index }) => {
+  // 채팅방 위쪽 모임 정보 줄 (진행 중인 모임일 때만)
+  const eventStart = event ? parseEventStart(event) : null;
+  const showEventStrip = !!event && event.status !== 'ended';
+  const eventStripTitle = event
+    ? [
+        eventStart ? formatMyEventWhen(eventStart) : [event.date, event.time].filter(Boolean).join(' '),
+        event.location,
+      ].filter(Boolean).join(' · ')
+    : '';
+  const eventStripSub = event
+    ? [
+        event.distance ? `${event.distance}km` : null,
+        event.pace || null,
+        event.maxParticipants ? `${actualParticipantCount}/${event.maxParticipants}명` : `${actualParticipantCount}명`,
+      ].filter(Boolean).join(' · ')
+    : '';
+
+  const handleOpenEvent = () => {
+    if (!event) return;
+    const toSerializable = (value) =>
+      value && typeof value.toISOString === 'function' ? value.toISOString() : value;
+    const isCreatedByMe = !!event.isCreatedByUser || event.organizerId === user?.uid;
+    navigation.navigate('EventDetail', {
+      event: {
+        ...event,
+        createdAt: toSerializable(event.createdAt),
+        updatedAt: toSerializable(event.updatedAt),
+        date: toSerializable(event.date),
+      },
+      isJoined: !isCreatedByMe && Array.isArray(event.participants) && event.participants.includes(user?.uid),
+      isCreatedByMe,
+    });
+  };
+
+  const renderMessageBody = (item) => {
     // item.sender는 이미 onChatMessagesSnapshot에서 처리된 정확한 닉네임
     const displaySender = item.sender;
     const isMyMessage = item.type === 'sent';
@@ -349,86 +394,79 @@ const ChatScreen = ({ route, navigation }) => {
     const showAvatarAndName = !isMyMessage && item.isFirstInGroup; // 그룹의 첫 번째 메시지에만 표시
     const showTime = item.showTimestamp; // EventContext에서 결정한 시간 표시 여부
 
-    // 시스템 메시지 렌더링
     if (isSystemMessage) {
       return (
         <View style={styles.systemMessage}>
-          <Text style={styles.systemMessageText}>
-            {item.text}
-          </Text>
+          <Text style={styles.systemMessageText}>{item.text}</Text>
         </View>
       );
     }
 
     if (isMyMessage) {
-      // 내 메시지 (기존 스타일 유지)
       return (
-        <View style={[styles.messageContainer, styles.myMessageContainer, item.isConsecutive ? styles.groupedMessageTight : null]}>
-          <View style={[styles.messageBubble, styles.myMessageBubble]}>
-            <Text style={[styles.messageText, styles.myMessageText]}>
-              {item.text}
-            </Text>
-          </View>
-          {showTime ? (
-            <Text style={[styles.messageTime, styles.myMessageTime]}>
-              {formatTime(item.timestamp)}
-            </Text>
-          ) : null}
-        </View>
-      );
-    } else {
-      // 다른 사용자 메시지 (카카오톡 스타일)
-      return (
-        <View style={[styles.otherMessageWrapper, item.isConsecutive ? styles.otherMessageWrapperTight : null]}>
-          {/* 프로필사진 */}
-          {showAvatarAndName ? (
-            <View style={styles.profileImageContainer}>
-              {item.senderProfileImage ? (
-                <Image
-                  source={{ uri: item.senderProfileImage }}
-                  style={styles.largeProfileImage}
-                  onError={() => console.warn('⚠️ 발신자 프로필 이미지 로딩 실패:', item.senderProfileImage)}
-                />
-              ) : (
-                <View style={styles.largeProfilePlaceholder}>
-                  <Ionicons name="person" size={20} color="#ffffff" />
-                </View>
-              )}
-            </View>
-          ) : (
-            <View style={styles.avatarSpacer} />
-          )}
-
-          {/* 메시지 콘텐츠 */}
-          <View style={styles.messageContentContainer}>
-            {/* 발신자 이름 */}
-            {showAvatarAndName ? (
-              <Text style={styles.senderNameKakao}>{displaySender}</Text>
-            ) : null}
-
-            {/* 메시지와 시간 */}
-            <View style={styles.messageAndTimeRow}>
-              <View style={[styles.messageBubble, styles.otherMessageBubble]}>
-                <Text style={[styles.messageText, styles.otherMessageText]}>
-                  {item.text}
-                </Text>
-              </View>
-              {showTime ? (
-                <Text style={styles.otherMessageTimeKakao}>
-                  {formatTime(item.timestamp)}
-                </Text>
-              ) : null}
-            </View>
+        <View style={[styles.myMessageRow, item.isConsecutive ? styles.messageRowTight : null]}>
+          {showTime ? <Text style={styles.messageTime}>{formatTime(item.timestamp)}</Text> : null}
+          <View style={[styles.messageBubble, styles.myMessageBubble, item.isConsecutive && styles.messageBubbleGrouped]}>
+            <Text style={[styles.messageText, styles.myMessageText]}>{item.text}</Text>
           </View>
         </View>
       );
     }
+
+    // 다른 사용자 메시지: 사진·이름은 묶음의 첫 메시지에만
+    return (
+      <View style={[styles.otherMessageRow, item.isConsecutive ? styles.messageRowTight : null]}>
+        {showAvatarAndName ? (
+          item.senderProfileImage ? (
+            <Image
+              source={{ uri: item.senderProfileImage }}
+              style={styles.avatar}
+              onError={() => console.warn('⚠️ 발신자 프로필 이미지 로딩 실패:', item.senderProfileImage)}
+            />
+          ) : (
+            <View style={[styles.avatar, styles.avatarPlaceholder]}>
+              <Ionicons name="person" size={16} color={colors.TEXT_SECONDARY} />
+            </View>
+          )
+        ) : (
+          <View style={styles.avatarSpacer} />
+        )}
+
+        <View style={styles.otherMessageContent}>
+          {showAvatarAndName ? <Text style={styles.senderName}>{displaySender}</Text> : null}
+          <View style={styles.bubbleAndTime}>
+            <View style={[styles.messageBubble, styles.otherMessageBubble, !showAvatarAndName && styles.messageBubbleGrouped]}>
+              <Text style={[styles.messageText, styles.otherMessageText]}>{item.text}</Text>
+            </View>
+            {showTime ? <Text style={styles.messageTime}>{formatTime(item.timestamp)}</Text> : null}
+          </View>
+        </View>
+      </View>
+    );
+  };
+
+  const renderMessage = ({ item, index }) => {
+    // 날짜가 바뀌는 첫 메시지 위에 구분선을 넣는다
+    const messageDate = toDate(item.timestamp);
+    const previous = index > 0 ? messages[index - 1] : null;
+    const showDayDivider = !!messageDate && (!previous || !isSameDay(previous.timestamp, item.timestamp));
+
+    return (
+      <View>
+        {showDayDivider && (
+          <View style={styles.dayDivider}>
+            <Text style={styles.dayDividerText}>{formatDayDivider(messageDate)}</Text>
+          </View>
+        )}
+        {renderMessageBody(item)}
+      </View>
+    );
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.SURFACE }]}>
+    <SafeAreaView style={styles.container}>
       <StatusBar
-        backgroundColor={colors.SURFACE}
+        backgroundColor={colors.BACKGROUND}
         barStyle={isDark ? 'light-content' : 'dark-content'}
       />
       <KeyboardAvoidingView
@@ -437,9 +475,9 @@ const ChatScreen = ({ route, navigation }) => {
         keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
       >
         {/* 채팅방 정보 헤더 */}
-        <View style={[styles.chatHeader, { paddingTop: 4 + statusBarPadding }]}>
+        <View style={[styles.chatHeader, { paddingTop: 6 + statusBarPadding }]}>
           <TouchableOpacity
-            style={styles.headerBackButton}
+            style={styles.headerButton}
             onPress={() => {
               if (returnToCommunity) {
                 // CommunityTab으로 이동
@@ -452,22 +490,49 @@ const ChatScreen = ({ route, navigation }) => {
                 navigation.goBack();
               }
             }}
+            accessibilityRole="button"
+            accessibilityLabel="뒤로"
           >
             <Ionicons name="arrow-back" size={24} color={colors.TEXT} />
           </TouchableOpacity>
           <View style={styles.chatInfo}>
-            <Text style={styles.chatTitle}>{chatRoom.title}</Text>
+            <Text style={styles.chatTitle} numberOfLines={1}>{chatRoom.title}</Text>
+            <Text style={styles.participantsCount}>참여자 {actualParticipantCount}명</Text>
           </View>
-          <View style={styles.headerRight}>
-            <Text style={styles.participantsCount}>{actualParticipantCount}명 참여 중</Text>
-            <TouchableOpacity
-              style={styles.infoButton}
-              onPress={() => setShowParticipantsModal(true)}
-            >
-              <Ionicons name="menu" size={28} color={colors.TEXT} />
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity
+            style={styles.headerButton}
+            onPress={() => setShowParticipantsModal(true)}
+            accessibilityRole="button"
+            accessibilityLabel="참여자 목록"
+          >
+            <Ionicons name="menu" size={24} color={colors.TEXT} />
+          </TouchableOpacity>
         </View>
+
+        {/* 모임 정보 줄 — 누르면 모임 상세로 */}
+        {showEventStrip && (
+          <TouchableOpacity
+            style={styles.eventStrip}
+            onPress={handleOpenEvent}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`모임 보기 ${eventStripTitle}`}
+          >
+            {event.imageUrl ? (
+              <Image source={{ uri: event.imageUrl }} style={styles.eventStripThumb} resizeMode="cover" />
+            ) : (
+              <View style={[styles.eventStripThumb, styles.avatarPlaceholder]}>
+                <Ionicons name="walk-outline" size={18} color={colors.TEXT_SECONDARY} />
+              </View>
+            )}
+            <View style={styles.eventStripBody}>
+              <Text style={styles.eventStripTitle} numberOfLines={1}>{eventStripTitle}</Text>
+              {!!eventStripSub && <Text style={styles.eventStripSub} numberOfLines={1}>{eventStripSub}</Text>}
+            </View>
+            <Text style={styles.eventStripLink}>모임 보기</Text>
+            <Ionicons name="chevron-forward" size={14} color={colors.TEXT_SECONDARY} />
+          </TouchableOpacity>
+        )}
 
         {/* 메시지 목록 */}
         {loadingMessages ? (
@@ -488,12 +553,12 @@ const ChatScreen = ({ route, navigation }) => {
         )}
 
         {/* 메시지 입력 */}
-        <View style={[styles.inputContainer, { paddingBottom: 6 + insets.bottom }]}>
+        <View style={[styles.inputContainer, { paddingBottom: 10 + insets.bottom }]}>
           <TextInput
             style={styles.textInput}
             value={newMessage}
             onChangeText={setNewMessage}
-            placeholder="메시지를 입력하세요..."
+            placeholder="메시지를 입력하세요"
             placeholderTextColor={colors.TEXT_SECONDARY}
             multiline
             maxLength={500}
@@ -502,11 +567,13 @@ const ChatScreen = ({ route, navigation }) => {
             style={[styles.sendButton, newMessage.trim() ? styles.sendButtonActive : styles.sendButtonInactive]}
             onPress={sendMessage}
             disabled={!newMessage.trim()}
+            accessibilityRole="button"
+            accessibilityLabel="보내기"
           >
             <Ionicons
-              name="send"
+              name="arrow-up"
               size={20}
-              color={newMessage.trim() ? '#000000' : colors.TEXT_SECONDARY}
+              color={newMessage.trim() ? colors.ON_PRIMARY : colors.TEXT_SECONDARY}
             />
           </TouchableOpacity>
         </View>
@@ -523,14 +590,14 @@ const ChatScreen = ({ route, navigation }) => {
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>참여자 목록</Text>
-              <TouchableOpacity
+              <TouchableOpacity 
                 style={styles.closeButton}
                 onPress={() => setShowParticipantsModal(false)}
               >
                 <Ionicons name="close" size={24} color={colors.TEXT} />
               </TouchableOpacity>
             </View>
-
+            
             <ScrollView style={styles.participantsList}>
               {loadingParticipants ? (
                 <View style={styles.loadingContainer}>
@@ -542,8 +609,8 @@ const ChatScreen = ({ route, navigation }) => {
                     <View style={styles.participantInfo}>
                       <View style={styles.participantAvatar}>
                         {participant.profileImage ? (
-                          <Image
-                            source={{ uri: participant.profileImage }}
+                          <Image 
+                            source={{ uri: participant.profileImage }} 
                             style={styles.participantAvatarImage}
                             resizeMode="cover"
                             onError={() => console.warn('⚠️ 참여자 프로필 이미지 로딩 실패:', participant.profileImage)}
@@ -583,7 +650,12 @@ const ChatScreen = ({ route, navigation }) => {
   );
 };
 
-const createStyles = (colors) => StyleSheet.create({
+// 밝은 테마에서는 시안 글자가 잘 안 보여 시안은 내 말풍선·보내기 버튼 바탕에만 쓴다.
+const createStyles = (colors, isDark) => {
+  const cardBg = isDark ? colors.CARD : colors.SURFACE;
+  const otherBubbleBg = isDark ? colors.SURFACE : colors.BORDER;
+
+  return StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.BACKGROUND,
@@ -591,138 +663,220 @@ const createStyles = (colors) => StyleSheet.create({
   chatHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 4,
-    backgroundColor: colors.SURFACE,
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    backgroundColor: colors.BACKGROUND,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.BORDER,
   },
-  headerBackButton: {
+  headerButton: {
     padding: 8,
-    marginRight: 8,
   },
   chatInfo: {
     flex: 1,
+    minWidth: 0,
   },
   chatTitle: {
-    fontSize: 22,
-    fontWeight: 'bold',
+    fontSize: 16,
+    fontFamily: 'Pretendard-SemiBold',
     color: colors.TEXT,
   },
-  headerRight: {
+  participantsCount: {
+    marginTop: 1,
+    fontSize: 12,
+    fontFamily: 'Pretendard-Regular',
+    color: colors.TEXT_SECONDARY,
+  },
+
+  // 모임 정보 줄
+  eventStrip: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 12,
+    marginTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    backgroundColor: cardBg,
   },
-  participantsCount: {
-    fontSize: 14,
+  eventStripThumb: {
+    width: 36,
+    height: 36,
+    borderRadius: 9,
+    backgroundColor: colors.BANNER_PLACEHOLDER,
+  },
+  eventStripBody: {
+    flex: 1,
+    minWidth: 0,
+  },
+  eventStripTitle: {
+    fontSize: 13,
+    fontFamily: 'Pretendard-SemiBold',
+    color: colors.TEXT,
+  },
+  eventStripSub: {
+    marginTop: 1,
+    fontSize: 12,
+    fontFamily: 'Pretendard-Regular',
     color: colors.TEXT_SECONDARY,
-    marginRight: 6,
   },
-  infoButton: {
-    padding: 8,
+  eventStripLink: {
+    fontSize: 12,
+    fontFamily: 'Pretendard-SemiBold',
+    color: colors.TEXT_SECONDARY_STRONG,
   },
+
+  // 메시지
   messagesList: {
     flex: 1,
   },
   messagesContainer: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     paddingVertical: 12,
+  },
+  dayDivider: {
+    alignItems: 'center',
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  dayDividerText: {
+    overflow: 'hidden',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 10,
+    backgroundColor: cardBg,
+    fontSize: 11,
+    fontFamily: 'Pretendard-Regular',
+    color: colors.TEXT_SECONDARY,
   },
   systemMessage: {
     alignItems: 'center',
-    marginVertical: 12,
+    marginVertical: 8,
     paddingHorizontal: 16,
   },
   systemMessageText: {
-    fontSize: 13,
-    color: colors.PRIMARY,
-    backgroundColor: 'rgba(58, 248, 255, 0.1)',
-    borderColor: colors.PRIMARY,
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 16,
+    fontSize: 12,
+    lineHeight: 17,
+    fontFamily: 'Pretendard-Regular',
+    color: colors.TEXT_SECONDARY,
     textAlign: 'center',
-    fontWeight: '500',
-    maxWidth: '90%',
   },
-  messageContainer: {
-    marginVertical: 4,
-    maxWidth: '80%',
+  myMessageRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'flex-end',
+    gap: 6,
+    marginTop: 10,
   },
-  groupedMessageTight: {
-    marginTop: 2,
-    marginBottom: 2,
+  otherMessageRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    marginTop: 10,
   },
-  myMessageContainer: {
-    alignSelf: 'flex-end',
+  messageRowTight: {
+    marginTop: 3,
   },
-  otherMessageContainer: {
-    alignSelf: 'flex-start',
+  avatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
   },
-  senderInfo: {
-    marginBottom: 4,
+  avatarPlaceholder: {
+    backgroundColor: otherBubbleBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarSpacer: {
+    width: 34,
+  },
+  otherMessageContent: {
+    flex: 1,
+    minWidth: 0,
   },
   senderName: {
+    marginBottom: 3,
     fontSize: 12,
+    fontFamily: 'Pretendard-Medium',
     color: colors.TEXT_SECONDARY,
-    marginLeft: 4,
+  },
+  bubbleAndTime: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 6,
   },
   messageBubble: {
-    paddingHorizontal: 16,
-    paddingVertical: 4,
-    borderRadius: 20,
+    flexShrink: 1,
+    maxWidth: '78%',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 16,
   },
   myMessageBubble: {
     backgroundColor: colors.PRIMARY,
+    borderTopRightRadius: 4,
   },
   otherMessageBubble: {
-    backgroundColor: colors.SURFACE,
+    backgroundColor: otherBubbleBg,
+    borderTopLeftRadius: 4,
+  },
+  // 묶음의 두 번째 메시지부터는 모서리를 모두 둥글게
+  messageBubbleGrouped: {
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
   },
   messageText: {
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: 15,
+    lineHeight: 21,
+    fontFamily: 'Pretendard-Regular',
   },
   myMessageText: {
-    color: '#000000',
+    color: colors.ON_PRIMARY,
   },
   otherMessageText: {
     color: colors.TEXT,
   },
   messageTime: {
-    fontSize: 11,
-    marginTop: 4,
-  },
-  myMessageTime: {
+    fontSize: 10,
+    fontFamily: 'Pretendard-Regular',
     color: colors.TEXT_SECONDARY,
-    textAlign: 'right',
+    marginBottom: 2,
   },
-  otherMessageTime: {
-    color: colors.TEXT_SECONDARY,
-    textAlign: 'left',
-  },
+
+  // 입력칸
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    backgroundColor: colors.SURFACE,
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: colors.BACKGROUND,
+    borderTopWidth: 1,
+    borderTopColor: colors.BORDER,
   },
   textInput: {
     flex: 1,
-    backgroundColor: colors.CARD,
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    marginRight: 8,
-    color: colors.TEXT,
-    fontSize: 16,
+    minHeight: 42,
     maxHeight: 100,
+    paddingHorizontal: 14,
+    paddingTop: 11,
+    paddingBottom: 11,
+    borderRadius: 21,
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    backgroundColor: cardBg,
+    color: colors.TEXT,
+    fontSize: 15,
+    fontFamily: 'Pretendard-Regular',
   },
-
   sendButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -730,7 +884,7 @@ const createStyles = (colors) => StyleSheet.create({
     backgroundColor: colors.PRIMARY,
   },
   sendButtonInactive: {
-    backgroundColor: colors.CARD,
+    backgroundColor: otherBubbleBg,
   },
   // 모달 스타일
   modalOverlay: {
@@ -867,76 +1021,7 @@ const createStyles = (colors) => StyleSheet.create({
     fontSize: 16,
     color: colors.TEXT_SECONDARY,
   },
-  senderProfileContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  senderProfileImage: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    marginRight: 8,
-  },
-  senderProfilePlaceholder: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: colors.TEXT_SECONDARY,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 8,
-  },
-  // 카카오톡 스타일 레이아웃
-  otherMessageWrapper: {
-    flexDirection: 'row',
-    marginVertical: 4,
-    paddingHorizontal: 1,
-    alignItems: 'flex-start',
-  },
-  otherMessageWrapperTight: {
-    marginTop: 2,
-  },
-  profileImageContainer: {
-    marginRight: 12,
-  },
-  avatarSpacer: {
-    width: 44, // largeProfileImage width
-    marginRight: 12,
-  },
-  largeProfileImage: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-  },
-  largeProfilePlaceholder: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.TEXT_SECONDARY,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  messageContentContainer: {
-    flex: 1,
-    maxWidth: '75%',
-  },
-  senderNameKakao: {
-    fontSize: 13,
-    color: colors.TEXT,
-    marginBottom: 4,
-    fontWeight: '500',
-  },
-  messageAndTimeRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-  },
-  otherMessageTimeKakao: {
-    fontSize: 11,
-    color: colors.TEXT_SECONDARY,
-    marginLeft: 8,
-    marginBottom: 2,
-  },
-});
+  });
+};
 
 export default ChatScreen;

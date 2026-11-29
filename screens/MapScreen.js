@@ -9,8 +9,8 @@ import { captureRef } from 'react-native-view-shot';
 import * as Location from 'expo-location';
 import BottomSheet, { BottomSheetFooter, BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useSharedValue } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
-import MeetingCard from '../components/MeetingCard';
 import EventDetailScreen, { EventDetailBottomButton } from './EventDetailScreen';
 import firestoreService from '../services/firestoreService';
 import { unifiedSearch } from '../services/searchService';
@@ -21,6 +21,20 @@ import { recordCafeVisit, recordFoodVisit } from '../services/userActivityServic
 import { getTabBarSpace } from '../constants/layout';
 import { getFirestore, doc, getDoc } from 'firebase/firestore';
 import { useTheme } from '../contexts/ThemeContext';
+import { FilterChips } from '../components/home/HomeSection';
+import EventCard from '../components/map/EventCard';
+import PlaceRow from '../components/map/PlaceRow';
+import {
+  SheetHeader, SheetSearchBar, SheetTopSlot, CollapsedPreview, CollapsedEmpty, SheetEmptyState,
+  SHEET_COLLAPSED_VISIBLE_HEIGHT,
+} from '../components/map/SheetParts';
+import { getOpenStatus } from '../utils/openStatus';
+import { formatEventWhen, parseEventStart } from '../utils/eventDateTime';
+import {
+  FILTER_ALL, EVENT_FILTER_CHIPS, PLACE_FILTER_CHIPS, getItemCoords, withDistance,
+  matchesEventFilter, matchesPlaceFilter, getPlaceImage, hasEventPhoto, getParticipantCount, hasBenefit,
+  formatEventCardWhen,
+} from '../utils/mapSheetList';
 
 // 현재 위치 마커는 SVG로 직접 생성 (이미지 파일 사용 안 함)
 
@@ -207,6 +221,10 @@ const MapScreen = ({ navigation, route }) => {
   const [searchQuery, setSearchQuery] = useState(''); // 검색어
   const [cafeSearchQuery, setCafeSearchQuery] = useState(''); // 카페 검색어
   const [foodSearchQuery, setFoodSearchQuery] = useState(''); // 러닝푸드 검색어
+  const [eventFilter, setEventFilter] = useState(FILTER_ALL); // 모임 목록 칩
+  const [placeFilter, setPlaceFilter] = useState(FILTER_ALL); // 카페·푸드 목록 칩
+  const [isNearbyFiltered, setIsNearbyFiltered] = useState(false); // 모임 목록이 내 주변 3km로 좁혀져 있는지
+  const [initialDataLoaded, setInitialDataLoaded] = useState(false); // 첫 목록 조회가 끝났는지
   const [mapSearchQuery, setMapSearchQuery] = useState(''); // 지도 탭 검색어
   const [searchResults, setSearchResults] = useState([]); // 검색 결과
   const [isSearching, setIsSearching] = useState(false); // 검색 중 상태
@@ -298,8 +316,8 @@ const MapScreen = ({ navigation, route }) => {
     // 시스템바를 가리지 않는 최대 높이 계산
     const maxHeightPercent = ((screenHeight - insets.top) / screenHeight) * 100;
     // 3단계 snapPoints: 부분 확장(10%), 중간 확장(50%), 전체 확장(시스템바 아래까지)
-    // 1단계는 탭바 위로 손잡이·제목이 보이는 높이
-    return [tabBarSpace + 76, '50%', `${maxHeightPercent}%`];
+    // 1단계는 탭바 위로 손잡이·제목·미리보기 한 줄이 보이는 높이
+    return [tabBarSpace + SHEET_COLLAPSED_VISIBLE_HEIGHT, '50%', `${maxHeightPercent}%`];
   }, [screenHeight, insets.top, tabBarSpace]);
   
   // Bottom Sheet 최대 높이 제한 (스와이프로 올릴 때의 최대 높이)
@@ -371,6 +389,30 @@ const MapScreen = ({ navigation, route }) => {
     });
   }, [foods, clusterData, foodSearchQuery]);
 
+  // 목록 정렬 기준 위치. 걸을 때마다 다시 정렬되지 않도록 약 10m 단위로 끊는다
+  const originLat = currentLocation ? Math.round(currentLocation.latitude * 10000) / 10000 : null;
+  const originLng = currentLocation ? Math.round(currentLocation.longitude * 10000) / 10000 : null;
+  const listOrigin = useMemo(
+    () => (originLat == null || originLng == null ? null : { latitude: originLat, longitude: originLng }),
+    [originLat, originLng]
+  );
+
+  // 바텀시트 목록: 검색 → 칩 → 가까운 순. 각 항목은 { item, distanceM }
+  const eventItems = useMemo(() => {
+    const now = new Date();
+    return withDistance(filteredEvents.filter(event => matchesEventFilter(event, eventFilter, now)), listOrigin);
+  }, [filteredEvents, eventFilter, listOrigin]);
+
+  const cafeItems = useMemo(() => {
+    const now = new Date();
+    return withDistance(filteredCafes.filter(cafe => matchesPlaceFilter(cafe, placeFilter, now)), listOrigin);
+  }, [filteredCafes, placeFilter, listOrigin]);
+
+  const foodItems = useMemo(() => {
+    const now = new Date();
+    return withDistance(filteredFoods.filter(food => matchesPlaceFilter(food, placeFilter, now)), listOrigin);
+  }, [filteredFoods, placeFilter, listOrigin]);
+
   // 기본 위치 (서울 중심)
   const DEFAULT_LOCATION = {
     latitude: 37.5665,
@@ -378,27 +420,7 @@ const MapScreen = ({ navigation, route }) => {
   };
 
   // 마커 좌표 추출 헬퍼 (이벤트/카페/음식 공통)
-  const getMarkerCoords = useCallback((item) => {
-    if (!item) return null;
-    if (item.coordinates) {
-      const lat = item.coordinates.latitude ?? item.coordinates._lat;
-      const lng = item.coordinates.longitude ?? item.coordinates._long;
-      if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
-        return { latitude: Number(lat), longitude: Number(lng) };
-      }
-    }
-    if (item.customMarkerCoords) {
-      const lat = item.customMarkerCoords.latitude ?? item.customMarkerCoords.lat;
-      const lng = item.customMarkerCoords.longitude ?? item.customMarkerCoords.lng;
-      if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
-        return { latitude: Number(lat), longitude: Number(lng) };
-      }
-    }
-    if (Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude))) {
-      return { latitude: Number(item.latitude), longitude: Number(item.longitude) };
-    }
-    return null;
-  }, []);
+  const getMarkerCoords = useCallback((item) => getItemCoords(item), []);
 
   // 초기 지도 영역 (서울 중심, 한 번만 계산)
   const initialRegion = useMemo(() => ({
@@ -518,6 +540,7 @@ const MapScreen = ({ navigation, route }) => {
       }
       
       setEvents(allEvents);
+      setIsNearbyFiltered(false);
     } catch (error) {
       console.error('❌ 모임 데이터 로드 실패:', error);
     }
@@ -531,6 +554,7 @@ const MapScreen = ({ navigation, route }) => {
       console.log('✅ 현재 위치 기준 모임 필터링 완료:', nearbyEvents.length, '개');
       
       setEvents(nearbyEvents);
+      setIsNearbyFiltered(true);
     } catch (error) {
       console.error('❌ 모임 필터링 실패:', error);
     }
@@ -569,6 +593,7 @@ const MapScreen = ({ navigation, route }) => {
         loadCafes(DEFAULT_LOCATION.latitude, DEFAULT_LOCATION.longitude), // 카페는 기본 위치 기준
         loadFoods()
       ]);
+      setInitialDataLoaded(true);
     };
     
     initializeLocation();
@@ -718,6 +743,7 @@ const MapScreen = ({ navigation, route }) => {
   // 토글 변경 핸들러
   const handleToggleChange = (toggle) => {
     setActiveToggle(toggle);
+    setPlaceFilter(FILTER_ALL);
     setShowAllEvents(false); // 전체 보기 모드 해제
     setShowAllCafes(false); // 전체 보기 모드 해제
     setShowAllFoods(false); // 전체 보기 모드 해제
@@ -740,6 +766,13 @@ const MapScreen = ({ navigation, route }) => {
 
   // Bottom Sheet 핸들러
   const [currentSheetIndex, setCurrentSheetIndex] = useState(0);
+  // 시트 위치(0~2)를 따라 움직이는 값 — 접힌 상태 미리보기와 검색창의 투명도를 바꾸는 데 쓴다
+  const sheetAnimatedIndex = useSharedValue(0);
+
+  // 검색 화면에서는 시트를 내렸다가 돌아올 때 접힌 상태로 다시 올린다
+  useEffect(() => {
+    if (isSearchMode) setCurrentSheetIndex(0);
+  }, [isSearchMode]);
   
   const handleSheetChanges = useCallback((index) => {
     console.log('📄 Bottom Sheet 변경:', index);
@@ -1243,6 +1276,168 @@ const MapScreen = ({ navigation, route }) => {
   }, [locationButtonOpacity, locationButtonWidth, searchBarBorderWidth, searchBarBorderColor]);
   
 
+  const isDetailOpen =
+    (activeToggle === 'events' && !!selectedEvent) ||
+    (activeToggle === 'cafes' && !!selectedCafe) ||
+    (activeToggle === 'foods' && !!selectedFood);
+
+  // 바텀시트 목록 한 벌 — 탭(모임/카페/푸드)에 따라 내용만 바뀐다
+  const sheetList = (() => {
+    const awayOrder = listOrigin ? '가까운 순' : '';
+
+    if (activeToggle === 'events') {
+      const query = searchQuery.trim();
+      const first = eventItems[0];
+      let empty;
+      if (query) {
+        empty = {
+          icon: 'search-outline',
+          art: 'search',
+          title: `'${query}'에 맞는 모임이 없어요`,
+          description: '다른 제목이나 태그로 찾아보세요.',
+          actionLabel: '검색어 지우기',
+          onActionPress: () => setSearchQuery(''),
+        };
+      } else if (eventFilter !== FILTER_ALL && events.length > 0) {
+        empty = {
+          icon: 'options-outline',
+          art: 'noFilter',
+          title: '조건에 맞는 모임이 없어요',
+          description: '고른 조건을 풀면 다른 모임을 볼 수 있어요.',
+          actionLabel: '전체 러닝모임 보기',
+          onActionPress: () => setEventFilter(FILTER_ALL),
+        };
+      } else if (isNearbyFiltered) {
+        empty = {
+          icon: 'location-outline',
+          art: 'noNearby',
+          title: '주변에 러닝모임이 없어요',
+          description: '반경 3km 안에 예정된 모임이 없습니다.\n전체 모임에서 찾아보세요.',
+          actionLabel: '전체 러닝모임 보기',
+          onActionPress: () => {
+            setEventFilter(FILTER_ALL);
+            loadAllEvents();
+          },
+        };
+      } else {
+        empty = {
+          icon: 'location-outline',
+          art: 'noEvents',
+          title: '등록된 러닝모임이 없어요',
+          description: '새 모임이 열리면 여기에 보여요.',
+        };
+      }
+
+      let preview = null;
+      if (first) {
+        const { item } = first;
+        const start = parseEventStart(item);
+        const joined = getParticipantCount(item);
+        const people = item.maxParticipants ? `${joined}/${item.maxParticipants}명` : `${joined}명`;
+        preview = {
+          imageUri: hasEventPhoto(item) ? item.imageUrl : null,
+          icon: 'walk',
+          tint: colors.SHORTCUT_BLUE,
+          title: item.title || '제목 없음',
+          subtitle: [
+            start ? formatEventWhen(start) : formatEventCardWhen(item),
+            people,
+          ].filter(Boolean).join(' · '),
+          onPress: () => handleEventClick(item),
+        };
+      }
+
+      return {
+        label: isNearbyFiltered ? '내 주변 모임' : '러닝모임',
+        unit: '개',
+        meta: isNearbyFiltered ? '반경 3km' : awayOrder,
+        items: eventItems,
+        query: searchQuery,
+        setQuery: setSearchQuery,
+        placeholder: '모임 제목, 태그로 검색',
+        chips: EVENT_FILTER_CHIPS,
+        filter: eventFilter,
+        setFilter: setEventFilter,
+        showAll: showAllEvents,
+        onShowAll: handleShowAllEvents,
+        onItemPress: handleEventClick,
+        preview,
+        empty,
+      };
+    }
+
+    const isCafe = activeToggle === 'cafes';
+    const noun = isCafe ? '러닝카페' : '러닝푸드';
+    const items = isCafe ? cafeItems : foodItems;
+    const total = isCafe ? cafes.length : foods.length;
+    const rawQuery = isCafe ? cafeSearchQuery : foodSearchQuery;
+    const setQuery = isCafe ? setCafeSearchQuery : setFoodSearchQuery;
+    const onItemPress = isCafe ? handleCafeClick : handleFoodClick;
+    const tint = isCafe ? colors.SHORTCUT_AMBER : colors.SHORTCUT_GREEN;
+    const icon = isCafe ? 'cafe-outline' : 'restaurant-outline';
+    const query = rawQuery.trim();
+
+    let empty;
+    if (query) {
+      empty = {
+        icon: 'search-outline',
+        tint,
+        title: `'${query}'에 맞는 곳이 없어요`,
+        description: '상호명을 다시 확인해 보세요.',
+        actionLabel: '검색어 지우기',
+        onActionPress: () => setQuery(''),
+      };
+    } else if (placeFilter !== FILTER_ALL && total > 0) {
+      empty = {
+        icon: 'options-outline',
+        tint,
+        title: `조건에 맞는 ${noun}가 없어요`,
+        description: '고른 조건을 풀면 다른 곳을 볼 수 있어요.',
+        actionLabel: `전체 ${noun} 보기`,
+        onActionPress: () => setPlaceFilter(FILTER_ALL),
+      };
+    } else {
+      empty = {
+        icon,
+        tint,
+        title: `아직 등록된 ${noun}가 없어요`,
+        description: '러닝 인증 혜택을 주는 가게가 입점하면 여기에 보여요.',
+      };
+    }
+
+    const now = new Date();
+    const openCount = items.filter(({ item }) => getOpenStatus(item.operatingHours, now)?.isOpen).length;
+    const first = items[0];
+    const preview = first ? {
+      imageUri: getPlaceImage(first.item),
+      icon,
+      tint,
+      title: first.item.name || noun,
+      subtitle: hasBenefit(first.item)
+        ? first.item.runningCertificationBenefit.trim()
+        : (first.item.description || first.item.address || ''),
+      onPress: () => onItemPress(first.item),
+    } : null;
+
+    return {
+      label: noun,
+      unit: '곳',
+      meta: openCount > 0 ? `영업 중 ${openCount}` : awayOrder,
+      items,
+      query: rawQuery,
+      setQuery,
+      placeholder: `${isCafe ? '카페' : '러닝푸드'} 상호명으로 검색`,
+      chips: PLACE_FILTER_CHIPS,
+      filter: placeFilter,
+      setFilter: setPlaceFilter,
+      showAll: isCafe ? showAllCafes : showAllFoods,
+      onShowAll: isCafe ? handleShowAllCafes : handleShowAllFoods,
+      onItemPress,
+      preview,
+      empty,
+    };
+  })();
+
   return (
     <GestureHandlerRootView style={styles.container}>
       <View style={styles.container}>
@@ -1643,6 +1838,7 @@ const MapScreen = ({ navigation, route }) => {
           index={0}
           snapPoints={snapPoints}
           onChange={handleSheetChanges}
+          animatedIndex={sheetAnimatedIndex}
           enablePanDownToClose={false}
           enableContentPanningGesture={true}
           backgroundStyle={styles.bottomSheetBackground}
@@ -1656,7 +1852,8 @@ const MapScreen = ({ navigation, route }) => {
           <BottomSheetScrollView
             style={[styles.bottomSheetContent, styles.scrollView]}
             contentContainerStyle={{
-              paddingTop: 16,
+              // 목록은 제목 줄이 손잡이 바로 아래에 붙고, 상세 화면은 위 여백을 둔다
+              paddingTop: isDetailOpen ? 16 : 0,
               paddingBottom: tabBarSpace + 80,
               flexGrow: 1,
             }}
@@ -1991,231 +2188,75 @@ const MapScreen = ({ navigation, route }) => {
                   )}
               </View>
             ) : (
-              // 모임/카페 목록 화면 (같은 BottomSheetScrollView 안에서 스크롤)
+              // 모임/카페/푸드 목록 화면 (같은 BottomSheetScrollView 안에서 스크롤)
               <>
-                <View style={styles.bottomSheetHeader}>
-                  {activeToggle === 'events' && (
-                    <View style={styles.bottomSheetSearchContainer}>
-                      <Ionicons name="search" size={20} color={colors.TEXT_SECONDARY} style={styles.searchIcon} />
-                      <TextInput
-                        style={styles.bottomSheetSearchInput}
-                        placeholder="모임 제목, 태그로 검색..."
-                        placeholderTextColor={colors.TEXT_SECONDARY}
-                        value={searchQuery}
-                        onChangeText={setSearchQuery}
-                        autoCapitalize="none"
-                        autoCorrect={false}
+                <SheetHeader
+                  label={sheetList.label}
+                  count={initialDataLoaded ? sheetList.items.length : null}
+                  unit={sheetList.unit}
+                  meta={sheetList.meta}
+                />
+                <SheetTopSlot
+                  animatedIndex={sheetAnimatedIndex}
+                  collapsed={currentSheetIndex === 0}
+                  search={
+                    <SheetSearchBar
+                      value={sheetList.query}
+                      onChangeText={sheetList.setQuery}
+                      placeholder={sheetList.placeholder}
+                      editable={currentSheetIndex !== 0}
+                    />
+                  }
+                  preview={
+                    !initialDataLoaded ? null : sheetList.preview ? (
+                      <CollapsedPreview {...sheetList.preview} />
+                    ) : (
+                      <CollapsedEmpty
+                        message={sheetList.empty.title}
+                        actionLabel={sheetList.empty.actionLabel}
+                        onActionPress={sheetList.empty.onActionPress}
                       />
-                      {searchQuery.length > 0 && (
-                        <TouchableOpacity
-                          onPress={() => setSearchQuery('')}
-                          style={styles.clearButton}
-                        >
-                          <Ionicons name="close-circle" size={20} color={colors.TEXT_SECONDARY} />
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  )}
-                  {activeToggle === 'cafes' && (
-                    <View style={styles.bottomSheetSearchContainer}>
-                      <Ionicons name="search" size={20} color={colors.TEXT_SECONDARY} style={styles.searchIcon} />
-                      <TextInput
-                        style={styles.bottomSheetSearchInput}
-                        placeholder="카페 상호명으로 검색..."
-                        placeholderTextColor={colors.TEXT_SECONDARY}
-                        value={cafeSearchQuery}
-                        onChangeText={setCafeSearchQuery}
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                      />
-                      {cafeSearchQuery.length > 0 && (
-                        <TouchableOpacity
-                          onPress={() => setCafeSearchQuery('')}
-                          style={styles.clearButton}
-                        >
-                          <Ionicons name="close-circle" size={20} color={colors.TEXT_SECONDARY} />
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  )}
-                  {activeToggle === 'foods' && (
-                    <View style={styles.bottomSheetSearchContainer}>
-                      <Ionicons name="search" size={20} color={colors.TEXT_SECONDARY} style={styles.searchIcon} />
-                      <TextInput
-                        style={styles.bottomSheetSearchInput}
-                        placeholder="러닝푸드 상호명으로 검색..."
-                        placeholderTextColor={colors.TEXT_SECONDARY}
-                        value={foodSearchQuery}
-                        onChangeText={setFoodSearchQuery}
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                      />
-                      {foodSearchQuery.length > 0 && (
-                        <TouchableOpacity
-                          onPress={() => setFoodSearchQuery('')}
-                          style={styles.clearButton}
-                        >
-                          <Ionicons name="close-circle" size={20} color={colors.TEXT_SECONDARY} />
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  )}
+                    )
+                  }
+                />
+                <View style={styles.sheetChips}>
+                  <FilterChips
+                    chips={sheetList.chips}
+                    selectedKey={sheetList.filter}
+                    onSelect={sheetList.setFilter}
+                  />
                 </View>
-                {activeToggle === 'events' && (
-                  <View style={styles.listContentEvents}>
-                        {filteredEvents.length > 0 ? (
-                          <>
-                            {(showAllEvents ? filteredEvents : filteredEvents.slice(0, 5)).map((event, index) => (
-                              <TouchableOpacity
-                                key={event.id || index}
-                                onPress={() => handleEventClick(event)}
-                                style={styles.eventListRow}
-                                activeOpacity={0.7}
-                              >
-                                <MeetingCard
-                                  meeting={event}
-                                  variant="sheetList"
-                                  onClose={() => {}}
-                                  onJoin={() => handleEventClick(event)}
-                                />
-                              </TouchableOpacity>
-                            ))}
-                            {!showAllEvents && filteredEvents.length > 5 && (
-                              <TouchableOpacity
-                                onPress={handleShowAllEvents}
-                                style={styles.showMoreRow}
-                              >
-                                <Text style={styles.showMoreButtonText}>더보기</Text>
-                                <Ionicons name="chevron-down" size={20} color={colors.PRIMARY} />
-                              </TouchableOpacity>
-                            )}
-                          </>
+                {!initialDataLoaded ? (
+                  <ActivityIndicator style={styles.sheetLoading} color={colors.PRIMARY} />
+                ) : sheetList.items.length === 0 ? (
+                  <SheetEmptyState {...sheetList.empty} />
+                ) : (
+                  <View style={activeToggle === 'events' ? styles.sheetCards : null}>
+                    {(sheetList.showAll ? sheetList.items : sheetList.items.slice(0, 5)).map(
+                      ({ item }, index, visible) => (
+                        activeToggle === 'events' ? (
+                          <EventCard
+                            key={item.id || index}
+                            event={item}
+                            onPress={() => handleEventClick(item)}
+                          />
                         ) : (
-                          <View style={styles.emptyContainer}>
-                            <Text style={styles.emptyText}>
-                              {searchQuery.trim() 
-                                ? '검색 결과가 없습니다'
-                                : '주변에 러닝모임이 없습니다'}
-                            </Text>
-                          </View>
-                        )}
-                  </View>
-                )}
-                {activeToggle === 'cafes' && (
-                  <View style={styles.listContent}>
-                        {filteredCafes.length > 0 ? (
-                          <>
-                            {(showAllCafes ? filteredCafes : filteredCafes.slice(0, 5)).map((cafe, index) => (
-                              <TouchableOpacity
-                                key={cafe.id || index}
-                                onPress={() => handleCafeClick(cafe)}
-                                style={styles.cafeCardContainer}
-                              >
-                                <View style={styles.cafeCard}>
-                                  {/* 카페 이미지 */}
-                                  {cafe.images && cafe.images.length > 0 && (
-                                    <Image
-                                      source={{ uri: cafe.images[0] }}
-                                      style={styles.cafeImage}
-                                      resizeMode="cover"
-                                    />
-                                  )}
-                                  <View style={styles.cafeCardContent}>
-                                    <Text style={styles.cafeName}>{cafe.name || '카페'}</Text>
-                                    {cafe.description && (
-                                      <Text style={styles.cafeDescription} numberOfLines={2}>
-                                        {cafe.description}
-                                      </Text>
-                                    )}
-                                    {cafe.runningCertificationBenefit && (
-                                      <View style={styles.cafeBenefit}>
-                                        <Ionicons name="gift" size={14} color={colors.PRIMARY} />
-                                        <Text style={styles.cafeBenefitText}>
-                                          {cafe.runningCertificationBenefit}
-                                        </Text>
-                                      </View>
-                                    )}
-                                  </View>
-                                </View>
-                              </TouchableOpacity>
-                            ))}
-                            {!showAllCafes && filteredCafes.length > 5 && (
-                              <TouchableOpacity
-                                onPress={handleShowAllCafes}
-                                style={styles.showMoreButton}
-                              >
-                                <Text style={styles.showMoreButtonText}>더보기</Text>
-                                <Ionicons name="chevron-down" size={20} color={colors.PRIMARY} />
-                              </TouchableOpacity>
-                            )}
-                          </>
-                        ) : (
-                          <View style={styles.emptyContainer}>
-                            <Text style={styles.emptyText}>
-                              {cafeSearchQuery.trim() 
-                                ? '검색 결과가 없습니다'
-                                : '주변에 러닝카페가 없습니다'}
-                            </Text>
-                          </View>
-                        )}
-                  </View>
-                )}
-                {activeToggle === 'foods' && (
-                  <View style={styles.listContent}>
-                        {filteredFoods.length > 0 ? (
-                          <>
-                            {(showAllFoods ? filteredFoods : filteredFoods.slice(0, 5)).map((food, index) => (
-                              <TouchableOpacity
-                                key={food.id || index}
-                                onPress={() => handleFoodClick(food)}
-                                style={styles.cafeCardContainer}
-                              >
-                                <View style={styles.cafeCard}>
-                                  {food.images && food.images.length > 0 && (
-                                    <Image
-                                      source={{ uri: food.images[0] }}
-                                      style={styles.cafeImage}
-                                      resizeMode="cover"
-                                    />
-                                  )}
-                                  <View style={styles.cafeCardContent}>
-                                    <Text style={styles.cafeName}>{food.name || '러닝푸드'}</Text>
-                                    {food.description && (
-                                      <Text style={styles.cafeDescription} numberOfLines={2}>
-                                        {food.description}
-                                      </Text>
-                                    )}
-                                    {food.runningCertificationBenefit && (
-                                      <View style={styles.cafeBenefit}>
-                                        <Ionicons name="gift" size={14} color={colors.PRIMARY} />
-                                        <Text style={styles.cafeBenefitText}>
-                                          {food.runningCertificationBenefit}
-                                        </Text>
-                                      </View>
-                                    )}
-                                  </View>
-                                </View>
-                              </TouchableOpacity>
-                            ))}
-                            {!showAllFoods && filteredFoods.length > 5 && (
-                              <TouchableOpacity
-                                onPress={handleShowAllFoods}
-                                style={styles.showMoreButton}
-                              >
-                                <Text style={styles.showMoreButtonText}>더보기</Text>
-                                <Ionicons name="chevron-down" size={20} color={colors.PRIMARY} />
-                              </TouchableOpacity>
-                            )}
-                          </>
-                        ) : (
-                          <View style={styles.emptyContainer}>
-                            <Text style={styles.emptyText}>
-                              {foodSearchQuery.trim()
-                                ? '검색 결과가 없습니다'
-                                : '주변에 러닝푸드가 없습니다'}
-                            </Text>
-                          </View>
-                        )}
+                          <PlaceRow
+                            key={item.id || index}
+                            place={item}
+                            type={activeToggle === 'cafes' ? 'cafe' : 'food'}
+                            isLast={index === visible.length - 1}
+                            onPress={() => sheetList.onItemPress(item)}
+                          />
+                        )
+                      )
+                    )}
+                    {!sheetList.showAll && sheetList.items.length > 5 && (
+                      <TouchableOpacity onPress={sheetList.onShowAll} style={styles.showMoreButton}>
+                        <Text style={styles.showMoreButtonText}>더보기</Text>
+                        <Ionicons name="chevron-down" size={20} color={colors.PRIMARY} />
+                      </TouchableOpacity>
+                    )}
                   </View>
                 )}
               </>
@@ -2417,49 +2458,12 @@ const createStyles = (colors) => StyleSheet.create({
   bottomSheetContent: {
     flex: 1,
   },
-  bottomSheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 16,
-    paddingHorizontal: 20,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.BORDER,
-  },
-  bottomSheetSearchContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.CARD,
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    height: 44,
-    width: '100%',
-    borderWidth: 0.5,
-    borderColor: colors.BORDER,
-  },
-  bottomSheetSearchInput: {
-    flex: 1,
-    color: colors.TEXT,
-    fontSize: 14,
-  },
   bottomSheetBody: {
     flex: 1,
   },
   scrollContainer: {
     flex: 1,
     minHeight: 0, // flexbox에서 스크롤 가능하도록
-  },
-  listContent: {
-    paddingBottom: 8,
-  },
-  listContentEvents: {
-    alignSelf: 'stretch',
-    width: '100%',
-    paddingBottom: 8,
-  },
-  eventListRow: {
-    alignSelf: 'stretch',
-    width: '100%',
   },
   scrollView: {
     flex: 1,
@@ -2468,17 +2472,14 @@ const createStyles = (colors) => StyleSheet.create({
   bottomSheetScrollContent: {
     // flexGrow 제거: 콘텐츠 길이에 따라 스크롤 범위가 자동으로 결정되도록
   },
-  showMoreRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 16,
-    width: '100%',
-    alignSelf: 'stretch',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.BORDER,
-    marginTop: 0,
-    marginBottom: 0,
+  sheetChips: {
+    marginTop: 12,
+  },
+  sheetCards: {
+    gap: 12,
+  },
+  sheetLoading: {
+    marginTop: 32,
   },
   showMoreButton: {
     flexDirection: 'row',
@@ -2488,7 +2489,7 @@ const createStyles = (colors) => StyleSheet.create({
     paddingHorizontal: 20,
     marginTop: 8,
     marginBottom: 8,
-    backgroundColor: colors.SURFACE,
+    backgroundColor: colors.CARD, // 시트 바탕이 SURFACE라 한 단계 다른 색
     borderRadius: 12,
     marginHorizontal: 16,
   },
@@ -2512,67 +2513,15 @@ const createStyles = (colors) => StyleSheet.create({
     marginBottom: 16,
     height: 44,
   },
-  searchIcon: {
-    marginRight: 8,
-  },
   searchInput: {
     flex: 1,
     color: colors.TEXT,
     fontSize: 14,
   },
-  clearButton: {
-    marginLeft: 8,
-    padding: 4,
-  },
-  emptyContainer: {
-    padding: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyText: {
-    color: colors.TEXT_SECONDARY,
-    fontSize: 14,
-  },
-  cafeCardContainer: {
-    marginBottom: 12,
-    marginHorizontal: 20,
-  },
-  cafeCard: {
-    backgroundColor: colors.CARD,
-    borderRadius: 12,
-    overflow: 'hidden',
-    flexDirection: 'row',
-  },
-  cafeImage: {
-    width: 100,
-    height: 100,
-    backgroundColor: colors.BORDER,
-  },
-  cafeCardContent: {
-    flex: 1,
-    padding: 12,
-    justifyContent: 'space-between',
-  },
-  cafeName: {
-    color: colors.TEXT,
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  cafeDescription: {
-    color: colors.TEXT_SECONDARY,
-    fontSize: 12,
-    marginBottom: 8,
-  },
   cafeBenefit: {
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: 4,
-  },
-  cafeBenefitText: {
-    color: colors.PRIMARY,
-    fontSize: 12,
-    marginLeft: 4,
   },
   cafeDetailBenefitText: {
     color: colors.PRIMARY,
