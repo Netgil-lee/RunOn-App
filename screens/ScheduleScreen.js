@@ -20,6 +20,7 @@ import {
 import { useTabBarSpace } from '../constants/layout';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
+import EmptyStateIcon from '../components/EmptyStateIcon';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import MapView, { Marker, PROVIDER_DEFAULT } from 'react-native-maps';
 import RouteMapSnapshot from '../components/RouteMapSnapshot';
@@ -856,8 +857,8 @@ const ScheduleScreen = ({ navigation, route }) => {
     if (listTab === 'ended') {
       return (
         <View style={ts.empty}>
-          <View style={ts.emptyIcon}>
-            <Ionicons name="checkmark-circle-outline" size={28} color={isDark ? colors.PRIMARY : colors.TEXT_SECONDARY_STRONG} />
+          <View style={ts.emptyArt}>
+            <EmptyStateIcon name="noEnded" />
           </View>
           <Text style={ts.emptyTitle}>종료된 모임이 없어요</Text>
           <Text style={ts.emptyText}>모임이 종료되면 여기에서 확인할 수 있어요.</Text>
@@ -867,12 +868,8 @@ const ScheduleScreen = ({ navigation, route }) => {
     const isCreatedTab = listTab === 'created';
     return (
       <View style={ts.empty}>
-        <View style={ts.emptyIcon}>
-          <Ionicons
-            name={isCreatedTab ? 'create-outline' : 'people-outline'}
-            size={28}
-            color={isDark ? colors.PRIMARY : colors.TEXT_SECONDARY_STRONG}
-          />
+        <View style={ts.emptyArt}>
+          <EmptyStateIcon name={isCreatedTab ? 'noCreated' : 'noJoined'} />
         </View>
         <Text style={ts.emptyTitle}>{isCreatedTab ? '만든 모임이 없어요' : '참여 중인 모임이 없어요'}</Text>
         <Text style={ts.emptyText}>
@@ -4074,14 +4071,8 @@ const createTabStyles = (colors, isDark) => {
       paddingTop: 36,
       paddingHorizontal: 12,
     },
-    emptyIcon: {
-      width: 64,
-      height: 64,
-      borderRadius: 32,
-      backgroundColor: tintBg,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: 14,
+    emptyArt: {
+      marginBottom: 12,
     },
     emptyTitle: {
       fontSize: 16,

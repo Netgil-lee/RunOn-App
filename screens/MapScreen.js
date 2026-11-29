@@ -1177,6 +1177,7 @@ const MapScreen = ({ navigation, route }) => {
       if (query) {
         empty = {
           icon: 'search-outline',
+          art: 'search',
           title: `'${query}'에 맞는 모임이 없어요`,
           description: '다른 제목이나 태그로 찾아보세요.',
           actionLabel: '검색어 지우기',
@@ -1185,6 +1186,7 @@ const MapScreen = ({ navigation, route }) => {
       } else if (eventFilter !== FILTER_ALL && events.length > 0) {
         empty = {
           icon: 'options-outline',
+          art: 'noFilter',
           title: '조건에 맞는 모임이 없어요',
           description: '고른 조건을 풀면 다른 모임을 볼 수 있어요.',
           actionLabel: '전체 러닝모임 보기',
@@ -1193,6 +1195,7 @@ const MapScreen = ({ navigation, route }) => {
       } else if (isNearbyFiltered) {
         empty = {
           icon: 'location-outline',
+          art: 'noNearby',
           title: '주변에 러닝모임이 없어요',
           description: '반경 3km 안에 예정된 모임이 없습니다.\n전체 모임에서 찾아보세요.',
           actionLabel: '전체 러닝모임 보기',
@@ -1204,6 +1207,7 @@ const MapScreen = ({ navigation, route }) => {
       } else {
         empty = {
           icon: 'location-outline',
+          art: 'noEvents',
           title: '등록된 러닝모임이 없어요',
           description: '새 모임이 열리면 여기에 보여요.',
         };

@@ -11,6 +11,7 @@ import {
   Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import EmptyStateIcon from '../components/EmptyStateIcon';
 import { useAuth } from '../contexts/AuthContext';
 import { useEvents } from '../contexts/EventContext';
 import { useCommunity } from '../contexts/CommunityContext';
@@ -269,11 +270,18 @@ const CommunityScreen = ({ navigation, route }) => {
     );
   };
 
-  const renderEmpty = (icon, title, text) => (
+  // art(EmptyStateIcon 이름)를 주면 선 그림 대신 컬러 아이콘을 그린다
+  const renderEmpty = (icon, title, text, art) => (
     <View style={styles.empty}>
-      <View style={styles.emptyIcon}>
-        <Ionicons name={icon} size={28} color={isDark ? colors.PRIMARY : colors.TEXT_SECONDARY_STRONG} />
-      </View>
+      {art ? (
+        <View style={styles.emptyArt}>
+          <EmptyStateIcon name={art} />
+        </View>
+      ) : (
+        <View style={styles.emptyIcon}>
+          <Ionicons name={icon} size={28} color={isDark ? colors.PRIMARY : colors.TEXT_SECONDARY_STRONG} />
+        </View>
+      )}
       <Text style={styles.emptyTitle}>{title}</Text>
       <Text style={styles.emptyText}>{text}</Text>
     </View>
@@ -345,7 +353,8 @@ const CommunityScreen = ({ navigation, route }) => {
               : renderEmpty(
                   'chatbubbles-outline',
                   '참여 중인 채팅방이 없어요',
-                  '러닝 모임에 참여하면\n모임 채팅방이 자동으로 생겨요.'
+                  '러닝 모임에 참여하면\n모임 채팅방이 자동으로 생겨요.',
+                  'noChats'
                 )}
           </View>
         ) : (
@@ -664,6 +673,9 @@ const createStyles = (colors, isDark) => {
       alignItems: 'center',
       paddingTop: 48,
       paddingHorizontal: 12,
+    },
+    emptyArt: {
+      marginBottom: 12,
     },
     emptyIcon: {
       width: 64,

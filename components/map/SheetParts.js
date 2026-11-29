@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { View, Text, TextInput, Image, TouchableOpacity, StyleSheet } from 'react-native';
 import Reanimated, { useAnimatedStyle, interpolate, Extrapolation } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
+import EmptyStateIcon from '../EmptyStateIcon';
 import { useTheme } from '../../contexts/ThemeContext';
 
 // 제목 줄 아래 한 칸의 높이. 접힌 상태에서는 미리보기, 펼치면 검색창이 같은 자리를 쓴다
@@ -134,16 +135,23 @@ export const SheetTopSlot = ({ animatedIndex, collapsed, preview, search }) => {
 };
 
 /** 펼친 상태에서 목록이 비었을 때: 왜 비었는지와 다음에 할 일 */
-export const SheetEmptyState = ({ icon, tint, title, description, actionLabel, onActionPress }) => {
+// art(EmptyStateIcon 이름)를 주면 동그란 바탕의 선 그림 대신 컬러 아이콘을 그린다
+export const SheetEmptyState = ({ icon, art, tint, title, description, actionLabel, onActionPress }) => {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const accent = tint || colors.PRIMARY;
 
   return (
     <View style={styles.empty}>
-      <View style={[styles.emptyIcon, { backgroundColor: `${accent}${TINT_ALPHA}` }]}>
-        <Ionicons name={icon} size={28} color={accent} />
-      </View>
+      {art ? (
+        <View style={styles.emptyArt}>
+          <EmptyStateIcon name={art} />
+        </View>
+      ) : (
+        <View style={[styles.emptyIcon, { backgroundColor: `${accent}${TINT_ALPHA}` }]}>
+          <Ionicons name={icon} size={28} color={accent} />
+        </View>
+      )}
       <Text style={styles.emptyTitle}>{title}</Text>
       {!!description && <Text style={styles.emptyDescription}>{description}</Text>}
       {!!actionLabel && (
@@ -264,6 +272,9 @@ const createStyles = (colors) => StyleSheet.create({
     paddingHorizontal: 28,
     paddingTop: 28,
     paddingBottom: 12,
+  },
+  emptyArt: {
+    marginBottom: 12,
   },
   emptyIcon: {
     width: 64,
