@@ -91,6 +91,14 @@ BottomTab 5개: `홈(HomeTab)` / `모임(ScheduleTab)` / `지도(MapTab)` / `커
 - 배너: `adBanners` 문서의 `placement`(`popup`/`home`/`both`, 없으면 `popup`)로 팝업과 홈 배너를 구분
 - 모임 `date`/`time`은 문자열(형식 혼재) → `utils/eventDateTime.js`로 파싱. 모임 사진은 `imageUrl`(Storage `event-images/events/{eventId}/`), 지역 필드는 없어 지역 칩은 `utils/eventRegion.js`(장소명 + 좌표 근사)로 분류
 
+### 모임탭 (`screens/ScheduleScreen.js`)
+
+한 파일에 모임탭 첫 화면(`ScheduleScreen`), 목록 한 줄(`ScheduleCard`), 모임 만들기 4단계(`RunningEventCreationFlow`)가 함께 있다. 첫 화면은 "같이 달리기 / 러닝 피드" 전환 아래에 다가오는 내 모임 1개 + 목록 탭(참여 중 / 내가 만든 / 종료). 다른 화면의 `showMyJoined` / `showMyCreated` / `showEndedEvents` 파라미터는 해당 탭을 연다. 스타일은 화면별로 `createTabStyles`, `createFlowStyles`(둘 다 `isDark`를 받는다)와 공용 `createStyles`로 나뉜다. 스펙과 결정 기록은 `design/schedule-tab-redesign/`, `design/create-flow-redesign/`.
+
+### 커뮤니티탭 (`screens/CommunityScreen.js`)
+
+탭은 채팅 / 게시판 두 개(모임 목록은 지도탭과 홈). 다른 화면은 `activeTab: '채팅' | '게시판'` 파라미터로 탭을 연다. 채팅 목록은 종료·삭제된 모임의 채팅방을 빼고 최근 대화 순, 안 읽은 수는 `notifications`의 `message` 알림으로 센다. 시각 문구·거르기·정렬·게시글 분류는 `utils/communityList.js`(채팅방 `ChatScreen`, 게시글 `PostDetailScreen`도 함께 사용). 스펙과 결정 기록은 `design/community-tab-redesign/`.
+
 ### 하단 탭바 (`components/PillTabBar.js`)
 
 화면 위에 떠 있는 알약 모양(반투명 + 블러)이라 레이아웃 공간을 차지하지 않는다. 탭 화면의 스크롤 하단 여백과 하단 고정 버튼은 `constants/layout.js`의 `useTabBarSpace()`만큼 띄울 것.

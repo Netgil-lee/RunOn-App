@@ -24,13 +24,15 @@ import reportService from '../services/reportService';
 import contentFilterService from '../services/contentFilterService';
 import blacklistService from '../services/blacklistService';
 import { useTheme } from '../contexts/ThemeContext';
+import { getPostCategoryLabel } from '../utils/communityList';
 
 const { width: screenWidth } = Dimensions.get('window');
 
 const PostDetailScreen = ({ route, navigation }) => {
   const { post } = route.params;
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const vs = useMemo(() => createViewStyles(colors, isDark), [colors, isDark]);
   const { user } = useAuth();
   const { toggleLike, addComment, updateComment, deleteComment, updatePost, deletePost } = useCommunity();
   
@@ -288,18 +290,6 @@ const PostDetailScreen = ({ route, navigation }) => {
       });
     
     return hashtags;
-  };
-
-  const getCategoryName = (categoryId) => {
-    const categoryMap = {
-      'free': '자유토크',
-      'tips': '러닝 팁',
-      'review': '모임 후기',
-      'question': '질문답변',
-      'course': '코스 추천',
-      'gear': '러닝 용품',
-    };
-    return categoryMap[categoryId] || categoryId;
   };
 
   // 현재 사용자가 게시글 작성자인지 확인
@@ -781,84 +771,70 @@ const PostDetailScreen = ({ route, navigation }) => {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* 헤더 */}
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
+      {/* 헤더 — 수정·삭제·신고는 ⋯ 메뉴 안에 */}
+      <View style={vs.navBar}>
+        <TouchableOpacity
+          style={vs.navButton}
+          onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+          accessibilityLabel="뒤로"
+        >
           <Ionicons name="arrow-back" size={24} color={colors.TEXT} />
         </TouchableOpacity>
-        <View style={styles.headerTitleContainer}>
-          <Text style={styles.headerTitle}>게시글</Text>
-        </View>
-        {!isAuthor ? (
-          <TouchableOpacity style={styles.shareButton} onPress={handlePostReport}>
-            <Ionicons name="alert-circle-outline" size={24} color={colors.TEXT} />
-          </TouchableOpacity>
-        ) : (
-          <View style={styles.shareButton} />
-        )}
+        <TouchableOpacity
+          style={vs.navButton}
+          onPress={() => setShowMenuModal(true)}
+          accessibilityRole="button"
+          accessibilityLabel="게시글 메뉴"
+        >
+          <Ionicons name="ellipsis-horizontal" size={22} color={colors.TEXT} />
+        </TouchableOpacity>
       </View>
 
-      <KeyboardAvoidingView 
+      <KeyboardAvoidingView
         style={styles.keyboardAvoidingView}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-          {/* 카테고리 */}
-          <View style={styles.categoryContainer}>
-            <View style={styles.categoryBadge}>
-              <Text style={styles.categoryText}>{getCategoryName(currentPost.category)}</Text>
+          <View style={vs.article}>
+            {/* 분류 → 제목 → 작성자 */}
+            <View style={vs.categoryTag}>
+              <Text style={vs.categoryTagText}>{getPostCategoryLabel(currentPost.category)}</Text>
             </View>
-          </View>
 
-          {/* 제목 */}
-          <Text style={styles.title}>{currentPost.title}</Text>
+            <Text style={vs.title}>{currentPost.title}</Text>
 
-          {/* 작성 정보 */}
-          <View style={styles.authorInfo}>
-            <View style={styles.authorSection}>
-              <View style={styles.authorAvatar}>
-                {currentPost.isAnonymous ? (
-                  <Ionicons name="person" size={20} color={colors.TEXT} />
-                ) : authorProfile?.profileImage ? (
+            <View style={vs.authorRow}>
+              <View style={vs.avatar}>
+                {!currentPost.isAnonymous && authorProfile?.profileImage ? (
                   <Image
                     source={{ uri: authorProfile.profileImage }}
-                    style={styles.authorProfileImage}
+                    style={vs.avatarImage}
                     resizeMode="cover"
                   />
                 ) : (
-                  <Ionicons name="person" size={20} color={colors.TEXT} />
+                  <Ionicons name="person" size={16} color={colors.TEXT_SECONDARY} />
                 )}
               </View>
-              <View style={styles.authorDetails}>
-                <Text style={styles.authorText}>
+              <View style={vs.authorBody}>
+                <Text style={vs.authorName} numberOfLines={1}>
                   {currentPost.isAnonymous ? '익명' : (currentPost.author || '작성자')}
                 </Text>
-                <Text style={styles.dateText}>{formatDate(currentPost.createdAt)}</Text>
+                <Text style={vs.metaText}>{formatDate(currentPost.createdAt)}</Text>
               </View>
             </View>
-            {isAuthor && (
-              <TouchableOpacity 
-                style={styles.moreButton}
-                onPress={() => setShowMenuModal(true)}
-              >
-                <Ionicons name="ellipsis-horizontal" size={20} color={colors.TEXT_SECONDARY} />
-              </TouchableOpacity>
-            )}
-          </View>
 
-          {/* 내용 */}
-          <View style={styles.contentSection}>
-            <Text style={styles.contentText}>{currentPost.content}</Text>
+            <Text style={vs.body}>{currentPost.content}</Text>
           </View>
 
           {/* 이미지들 - 작성자가 본인 게시글을 볼 때만 표시 */}
           {isAuthor && currentPost.images && currentPost.images.length > 0 && (
-            <View style={styles.imagesSection}>
+            <View style={[styles.imagesSection, { marginTop: 12, marginBottom: 0 }]}>
               <View style={styles.imageGrid}>
                 {currentPost.images.map((image, index) => (
-                  <Image 
-                    key={index} 
-                    source={{ uri: image }} 
+                  <Image
+                    key={index}
+                    source={{ uri: image }}
                     style={styles.postImage}
                     resizeMode="cover"
                   />
@@ -867,56 +843,47 @@ const PostDetailScreen = ({ route, navigation }) => {
             </View>
           )}
 
-          {/* 해시태그 */}
-          {currentPost.hashtags && currentPost.hashtags.length > 0 && (
-            <View style={styles.hashtagSection}>
-              <View style={styles.hashtagContainer}>
+          <View style={vs.article}>
+            {/* 해시태그 · 위치 */}
+            {((currentPost.hashtags && parseHashtags(currentPost.hashtags).length > 0) || !!currentPost.location) && (
+              <View style={vs.tagsLine}>
                 {parseHashtags(currentPost.hashtags).map((tag, index) => (
-                  <View key={index} style={styles.hashtagBadge}>
-                    <Text style={styles.hashtagText}>#{tag}</Text>
-                  </View>
+                  <Text key={index} style={vs.tagText}>#{tag}</Text>
                 ))}
+                {!!currentPost.location && (
+                  <View style={vs.locationChip}>
+                    <Ionicons name="location-outline" size={13} color={colors.TEXT_SECONDARY} />
+                    <Text style={vs.tagText}>{currentPost.location}</Text>
+                  </View>
+                )}
               </View>
-            </View>
-          )}
+            )}
 
-          {/* 위치 */}
-          {currentPost.location && (
-            <View style={styles.locationSection}>
-              <View style={styles.locationContainer}>
-                <Ionicons name="location" size={16} color={colors.PRIMARY} />
-                <Text style={styles.locationText}>{currentPost.location}</Text>
-              </View>
-            </View>
-          )}
-
-          {/* 액션 버튼들 */}
-          <View style={styles.actionSection}>
-            <View style={styles.actionButtons}>
-              <TouchableOpacity style={styles.actionButton} onPress={handleLike}>
-                <Ionicons 
-                  name={isLiked ? "heart" : "heart-outline"} 
-                  size={24} 
-                  color={isLiked ? colors.ERROR : colors.TEXT_SECONDARY} 
+            {/* 좋아요 · 댓글 수 */}
+            <View style={vs.actions}>
+              <TouchableOpacity
+                style={[vs.actionPill, isLiked && vs.actionPillOn]}
+                onPress={handleLike}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isLiked }}
+                accessibilityLabel={`좋아요 ${currentPost.likes?.length || 0}개`}
+              >
+                <Ionicons
+                  name={isLiked ? 'heart' : 'heart-outline'}
+                  size={16}
+                  color={isLiked ? colors.ERROR : colors.TEXT_SECONDARY_STRONG}
                 />
-                <Text style={[styles.actionText, isLiked && styles.actionTextActive]}>
-                  {currentPost.likes?.length || 0}
+                <Text style={vs.actionPillText}>{currentPost.likes?.length || 0}</Text>
+              </TouchableOpacity>
+              <View style={vs.actionPill}>
+                <Ionicons name="chatbubble-outline" size={15} color={colors.TEXT_SECONDARY_STRONG} />
+                <Text style={vs.actionPillText}>
+                  댓글 {Array.isArray(currentPost.comments) ? currentPost.comments.length : 0}
                 </Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.actionButton}>
-                <Ionicons name="chatbubble-outline" size={24} color={colors.TEXT_SECONDARY} />
-                <Text style={styles.actionText}>{Array.isArray(currentPost.comments) ? currentPost.comments.length : 0}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.actionButton}>
-                <Ionicons name="bookmark-outline" size={24} color={colors.TEXT_SECONDARY} />
-              </TouchableOpacity>
+              </View>
             </View>
-            
 
-          </View>
-
-          {/* 댓글 섹션 */}
-          <View style={styles.commentsSection}>
+            {/* 댓글 */}
             {(() => {
               // 차단된 사용자의 댓글 필터링
               const blockedUserIds = blacklist.map(blocked => blocked.blockedUserId);
@@ -926,54 +893,66 @@ const PostDetailScreen = ({ route, navigation }) => {
                 }
                 return true;
               });
-              
+
               return (
                 <>
-                  <Text style={styles.commentsTitle}>댓글 {filteredComments.length}개</Text>
-                  
+                  <Text style={vs.commentsTitle}>댓글 {filteredComments.length}</Text>
+
                   {filteredComments.length > 0 ? (
-                    <View style={styles.commentsList}>
-                      {filteredComments.map((comment) => (
-                  <TouchableOpacity
-                    key={comment.id}
-                    style={styles.commentItem}
-                    onLongPress={() => handleCommentReport(comment)}
-                    activeOpacity={0.7}
-                  >
-                    <View style={styles.commentHeader}>
-                      <View style={styles.commentAuthorSection}>
-                        {comment.authorId && comment.authorId !== user?.uid ? (
-                          <TouchableOpacity
-                            onPress={() => handleCommentAuthorPress(comment)}
-                            activeOpacity={0.7}
-                          >
-                            <Text style={styles.commentAuthor}>{comment.author}</Text>
-                          </TouchableOpacity>
-                        ) : (
-                          <Text style={styles.commentAuthor}>{comment.author}</Text>
-                        )}
-                        <Text style={styles.commentDate}>
-                          {formatDate(comment.createdAt)}
-                        </Text>
-                      </View>
-                      {comment.authorId === user?.uid && (
-                        <TouchableOpacity 
-                          style={styles.commentMenuButton}
-                          onPress={() => handleCommentMenu(comment)}
+                    filteredComments.map((comment) => {
+                      // 익명 글에서는 글쓴이 표시를 붙이지 않는다 (누가 썼는지 드러나므로)
+                      const isPostAuthorComment = !currentPost.isAnonymous
+                        && !!comment.authorId
+                        && comment.authorId === currentPost.authorId;
+                      return (
+                        <TouchableOpacity
+                          key={comment.id}
+                          style={vs.commentRow}
+                          onLongPress={() => handleCommentReport(comment)}
+                          activeOpacity={0.7}
                         >
-                          <Ionicons name="ellipsis-horizontal" size={16} color={colors.TEXT_SECONDARY} />
+                          <View style={vs.avatar}>
+                            <Ionicons name="person" size={16} color={colors.TEXT_SECONDARY} />
+                          </View>
+                          <View style={vs.commentBody}>
+                            <View style={vs.commentHead}>
+                              {comment.authorId && comment.authorId !== user?.uid ? (
+                                <TouchableOpacity
+                                  onPress={() => handleCommentAuthorPress(comment)}
+                                  activeOpacity={0.7}
+                                >
+                                  <Text style={vs.commentAuthor}>{comment.author}</Text>
+                                </TouchableOpacity>
+                              ) : (
+                                <Text style={vs.commentAuthor}>{comment.author}</Text>
+                              )}
+                              {isPostAuthorComment && (
+                                <View style={vs.authorTag}>
+                                  <Text style={vs.authorTagText}>글쓴이</Text>
+                                </View>
+                              )}
+                              <Text style={vs.metaText}>{formatDate(comment.createdAt)}</Text>
+                            </View>
+                            <Text style={vs.commentText}>{comment.text}</Text>
+                          </View>
+                          {comment.authorId === user?.uid && (
+                            <TouchableOpacity
+                              style={vs.commentMenuButton}
+                              onPress={() => handleCommentMenu(comment)}
+                              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                              accessibilityRole="button"
+                              accessibilityLabel="댓글 메뉴"
+                            >
+                              <Ionicons name="ellipsis-horizontal" size={16} color={colors.TEXT_SECONDARY} />
+                            </TouchableOpacity>
+                          )}
                         </TouchableOpacity>
-                      )}
-                    </View>
-                        <Text style={styles.commentText}>{comment.text}</Text>
-                      </TouchableOpacity>
-                    ))}
-                    </View>
+                      );
+                    })
                   ) : (
-                    <View style={styles.emptyComments}>
-                      <Ionicons name="chatbubble-outline" size={48} color={colors.TEXT_SECONDARY} />
-                      <Text style={styles.emptyCommentsText}>아직 댓글이 없습니다</Text>
-                      <Text style={styles.emptyCommentsSubtext}>첫 번째 댓글을 남겨보세요!</Text>
+                    <View style={vs.emptyComments}>
+                      <Text style={vs.emptyCommentsTitle}>아직 댓글이 없어요</Text>
+                      <Text style={vs.metaText}>첫 번째 댓글을 남겨 보세요.</Text>
                     </View>
                   )}
                 </>
@@ -986,31 +965,31 @@ const PostDetailScreen = ({ route, navigation }) => {
         </ScrollView>
 
         {/* 댓글 입력창 */}
-        <View style={styles.commentInputContainer}>
-          <View style={styles.commentInputWrapper}>
-            <TextInput
-              style={styles.commentInput}
-              placeholder="댓글을 입력하세요..."
-              placeholderTextColor={colors.TEXT_SECONDARY}
-              value={commentInput}
-              onChangeText={setCommentInput}
-              multiline
-              maxLength={500}
+        <View style={vs.inputBar}>
+          <TextInput
+            style={vs.inputField}
+            placeholder="댓글을 남겨 보세요"
+            placeholderTextColor={colors.TEXT_SECONDARY}
+            value={commentInput}
+            onChangeText={setCommentInput}
+            multiline
+            maxLength={500}
+          />
+          <TouchableOpacity
+            style={[vs.sendButton, !commentInput.trim() && vs.sendButtonDisabled]}
+            onPress={handleComment}
+            disabled={!commentInput.trim()}
+            accessibilityRole="button"
+            accessibilityLabel="댓글 등록"
+          >
+            <Ionicons
+              name="arrow-up"
+              size={20}
+              color={commentInput.trim() ? colors.ON_PRIMARY : colors.TEXT_SECONDARY}
             />
-            <TouchableOpacity 
-              style={[styles.commentButton, !commentInput.trim() && styles.commentButtonDisabled]}
-              onPress={handleComment}
-              disabled={!commentInput.trim()}
-            >
-              <Ionicons 
-                name="send" 
-                size={20} 
-                color={commentInput.trim() ? colors.PRIMARY : colors.TEXT_SECONDARY} 
-              />
-            </TouchableOpacity>
-          </View>
-                  </View>
-        </KeyboardAvoidingView>
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
 
         {/* 3점 메뉴 모달 */}
         <Modal
@@ -1036,18 +1015,33 @@ const PostDetailScreen = ({ route, navigation }) => {
             </Animated.View>
             <View style={styles.bottomModalContainer}>
               <View style={styles.bottomModal}>
-                <TouchableOpacity 
-                  style={styles.bottomMenuItem}
-                  onPress={handleEditPost}
-                >
-                  <Text style={styles.bottomMenuItemText}>수정</Text>
-                </TouchableOpacity>
-                <TouchableOpacity 
-                  style={styles.bottomMenuItem}
-                  onPress={handleDeletePost}
-                >
-                  <Text style={[styles.bottomMenuItemText, styles.bottomMenuItemTextDelete]}>삭제</Text>
-                </TouchableOpacity>
+                {isAuthor ? (
+                  <>
+                    <TouchableOpacity
+                      style={styles.bottomMenuItem}
+                      onPress={handleEditPost}
+                    >
+                      <Text style={styles.bottomMenuItemText}>수정</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.bottomMenuItem}
+                      onPress={handleDeletePost}
+                    >
+                      <Text style={[styles.bottomMenuItemText, styles.bottomMenuItemTextDelete]}>삭제</Text>
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  <TouchableOpacity
+                    style={styles.bottomMenuItem}
+                    onPress={() => {
+                      // 메뉴 창이 닫힌 뒤에 신고 창을 연다 (창 두 개가 겹치지 않도록)
+                      setShowMenuModal(false);
+                      setTimeout(handlePostReport, 300);
+                    }}
+                  >
+                    <Text style={[styles.bottomMenuItemText, styles.bottomMenuItemTextDelete]}>신고</Text>
+                  </TouchableOpacity>
+                )}
                 <View style={styles.bottomModalSeparator} />
                 <TouchableOpacity 
                   style={styles.bottomMenuItem}
@@ -1360,130 +1354,245 @@ const PostDetailScreen = ({ route, navigation }) => {
     );
   };
 
+// 게시글 본문·댓글 스타일 (확정안: design/community-tab-redesign/README.md). 메뉴·신고 창은 아래 createStyles 를 쓴다.
+// 밝은 테마에서는 시안 글자가 잘 안 보여 시안은 바탕에만 쓴다.
+const createViewStyles = (colors, isDark) => {
+  const cardBg = isDark ? colors.CARD : colors.SURFACE;
+  const raisedBg = isDark ? colors.SURFACE : colors.BORDER;
+  const tintBg = colors.PRIMARY + '29';
+
+  return StyleSheet.create({
+    navBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.BORDER,
+    },
+    navButton: {
+      padding: 8,
+    },
+    article: {
+      paddingHorizontal: 16,
+      paddingTop: 14,
+    },
+    categoryTag: {
+      alignSelf: 'flex-start',
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 6,
+      backgroundColor: tintBg,
+    },
+    categoryTagText: {
+      fontSize: 12,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    title: {
+      marginTop: 8,
+      marginBottom: 12,
+      fontSize: 20,
+      lineHeight: 28,
+      fontFamily: 'Pretendard-Bold',
+      color: colors.TEXT,
+    },
+    authorRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 9,
+    },
+    avatar: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: raisedBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
+    },
+    avatarImage: {
+      width: 32,
+      height: 32,
+    },
+    authorBody: {
+      flex: 1,
+      minWidth: 0,
+    },
+    authorName: {
+      fontSize: 13,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+    },
+    metaText: {
+      fontSize: 12,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+    },
+    body: {
+      marginTop: 14,
+      fontSize: 15,
+      lineHeight: 24,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    tagsLine: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      columnGap: 8,
+      rowGap: 4,
+    },
+    tagText: {
+      fontSize: 13,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+    },
+    locationChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+    },
+    actions: {
+      flexDirection: 'row',
+      gap: 8,
+      marginTop: 14,
+      paddingBottom: 14,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.BORDER,
+    },
+    actionPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 17,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+    },
+    actionPillOn: {
+      backgroundColor: tintBg,
+      borderColor: 'transparent',
+    },
+    actionPillText: {
+      fontSize: 13,
+      fontFamily: 'Pretendard-Medium',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+
+    // 댓글
+    commentsTitle: {
+      marginTop: 14,
+      marginBottom: 4,
+      fontSize: 15,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+    },
+    commentRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 9,
+      paddingVertical: 10,
+    },
+    commentBody: {
+      flex: 1,
+      minWidth: 0,
+    },
+    commentHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    commentAuthor: {
+      fontSize: 13,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+    },
+    authorTag: {
+      paddingHorizontal: 5,
+      paddingVertical: 1,
+      borderRadius: 6,
+      backgroundColor: raisedBg,
+    },
+    authorTagText: {
+      fontSize: 10,
+      fontFamily: 'Pretendard-Bold',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    commentText: {
+      marginTop: 3,
+      fontSize: 14,
+      lineHeight: 21,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    commentMenuButton: {
+      padding: 4,
+    },
+    emptyComments: {
+      alignItems: 'center',
+      gap: 4,
+      paddingVertical: 28,
+    },
+    emptyCommentsTitle: {
+      fontSize: 14,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+
+    // 댓글 입력칸
+    inputBar: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      backgroundColor: colors.BACKGROUND,
+      borderTopWidth: 1,
+      borderTopColor: colors.BORDER,
+    },
+    inputField: {
+      flex: 1,
+      minHeight: 42,
+      maxHeight: 100,
+      paddingHorizontal: 14,
+      paddingTop: 11,
+      paddingBottom: 11,
+      borderRadius: 21,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: cardBg,
+      color: colors.TEXT,
+      fontSize: 15,
+      fontFamily: 'Pretendard-Regular',
+    },
+    sendButton: {
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: colors.PRIMARY,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    sendButtonDisabled: {
+      backgroundColor: raisedBg,
+    },
+  });
+};
+
 const createStyles = (colors) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.BACKGROUND,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-    borderBottomWidth: 0.25,
-    borderBottomColor: colors.BORDER,
-    position: 'relative',
-  },
-  backButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerTitleContainer: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: -1,
-  },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: '600',
-    color: colors.TEXT,
-  },
-  shareButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   keyboardAvoidingView: {
     flex: 1,
   },
   content: {
     flex: 1,
-  },
-  categoryContainer: {
-    marginHorizontal: 16,
-    marginTop: 20,
-    marginBottom: 16,
-  },
-  categoryBadge: {
-    alignSelf: 'flex-start',
-    backgroundColor: colors.PRIMARY + '20',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-  },
-  categoryText: {
-    fontSize: 14,
-    color: colors.PRIMARY,
-    fontWeight: '600',
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-    marginHorizontal: 16,
-    marginBottom: 20,
-    lineHeight: 32,
-  },
-  authorInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginHorizontal: 16,
-    marginBottom: 24,
-  },
-  authorSection: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  authorAvatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.CARD,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  authorProfileImage: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-  },
-  authorDetails: {
-    flex: 1,
-  },
-  authorText: {
-    fontSize: 16,
-    color: colors.TEXT,
-    fontWeight: '500',
-    marginBottom: 2,
-  },
-  dateText: {
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-  },
-  moreButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  contentSection: {
-    marginHorizontal: 16,
-    marginBottom: 24,
-  },
-  contentText: {
-    fontSize: 16,
-    color: colors.TEXT,
-    lineHeight: 24,
   },
   imagesSection: {
     marginHorizontal: 16,
@@ -1499,157 +1608,7 @@ const createStyles = (colors) => StyleSheet.create({
     height: 120,
     borderRadius: 12,
   },
-  hashtagSection: {
-    marginHorizontal: 16,
-    marginBottom: 24,
-  },
-  hashtagContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  hashtagBadge: {
-    backgroundColor: colors.PRIMARY + '20',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-  },
-  hashtagText: {
-    fontSize: 14,
-    color: colors.PRIMARY,
-    fontWeight: '500',
-  },
-  locationSection: {
-    marginHorizontal: 16,
-    marginBottom: 24,
-  },
-  locationContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.CARD,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  locationText: {
-    fontSize: 16,
-    color: colors.TEXT,
-    marginLeft: 8,
-  },
-  actionSection: {
-    marginHorizontal: 16,
-    marginBottom: 24,
-    paddingTop: 16,
-    borderTopWidth: 0.25,
-    borderTopColor: colors.BORDER,
-  },
-  actionButtons: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 24,
-  },
-  actionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  actionText: {
-    fontSize: 16,
-    color: colors.TEXT_SECONDARY,
-    fontWeight: '500',
-  },
-  actionTextActive: {
-    color: colors.ERROR,
-  },
 
-  commentsSection: {
-    marginHorizontal: 16,
-    marginBottom: 24,
-  },
-  commentsTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.TEXT,
-    marginBottom: 16,
-  },
-  commentsList: {
-    gap: 16,
-  },
-  commentItem: {
-    backgroundColor: colors.CARD,
-    borderRadius: 12,
-    padding: 16,
-  },
-  commentHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  commentAuthor: {
-    fontSize: 14,
-    color: colors.TEXT,
-    fontWeight: '500',
-  },
-  commentDate: {
-    fontSize: 12,
-    color: colors.TEXT_SECONDARY,
-    marginTop: 2,
-    opacity: 0.8,
-  },
-  commentText: {
-    fontSize: 14,
-    color: colors.TEXT,
-    lineHeight: 20,
-  },
-  emptyComments: {
-    alignItems: 'center',
-    paddingVertical: 40,
-  },
-  emptyCommentsText: {
-    fontSize: 16,
-    color: colors.TEXT_SECONDARY,
-    marginTop: 12,
-    fontWeight: '500',
-  },
-  emptyCommentsSubtext: {
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-    marginTop: 4,
-  },
-  commentInputContainer: {
-    backgroundColor: colors.BACKGROUND,
-    borderTopWidth: 0.25,
-    borderTopColor: colors.BORDER,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  commentInputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    backgroundColor: colors.CARD,
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    gap: 8,
-  },
-  commentInput: {
-    flex: 1,
-    fontSize: 16,
-    color: colors.TEXT,
-    maxHeight: 100,
-    paddingVertical: 8,
-  },
-  commentButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  commentButtonDisabled: {
-    opacity: 0.5,
-  },
   bottomSpacing: {
     height: 40,
   },
@@ -1690,17 +1649,6 @@ const createStyles = (colors) => StyleSheet.create({
   bottomModalSeparator: {
     height: 8,
     backgroundColor: colors.BACKGROUND,
-  },
-  commentAuthorSection: {
-    flex: 1,
-    flexDirection: 'column',
-    gap: 2,
-  },
-  commentMenuButton: {
-    width: 24,
-    height: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   editCommentModal: {
     backgroundColor: colors.BACKGROUND,

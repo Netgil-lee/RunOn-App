@@ -1,0 +1,228 @@
+<title>모임탭 목업</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: 진단 표 + 폰 프레임(현재 1, 제안 3)을 가로로 나열, 아래에 같은 제안의 화이트 버전. 폰 안은 앱 테마 색 */
+:root {
+  --page: #E9EBEF; --page-fg: #14161A; --page-sub: #5B616B; --line: #CDD1D8; --panel: #F6F7F9;
+  --bg: #0F1115; --surface: #20242B; --card: #181B20; --border: #2C313A;
+  --text: #FFFFFF; --text2: #9A9AA0; --text2s: #D8D8DD; --primary: #3AF8FF; --on-primary: #04342C; --accent: #FFB800; --red: #FF4D4F;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --page: #08090B; --page-fg: #F2F4F7; --page-sub: #9AA0AB; --line: #2C313A; --panel: #14161A; color-scheme: dark } }
+:root[data-theme="dark"] { --page: #08090B; --page-fg: #F2F4F7; --page-sub: #9AA0AB; --line: #2C313A; --panel: #14161A; color-scheme: dark }
+body { background: var(--page); color: var(--page-fg); font-family: 'Pretendard','Apple SD Gothic Neo','Noto Sans KR',system-ui,sans-serif; padding-block: 28px 56px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 1400px; margin: 0 auto; }
+h1 { font-size: 26px; margin: 0 0 6px; text-wrap: balance; }
+.lead { color: var(--page-sub); margin: 0 0 22px; font-size: 15px; line-height: 1.6; max-width: 70ch; }
+h2 { font-size: 18px; margin: 38px 0 4px; }
+.sec-sub { color: var(--page-sub); font-size: 14px; margin: 0 0 18px; line-height: 1.55; max-width: 70ch; }
+.row { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+.col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.tag { align-self: flex-start; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 10px; border: 1px solid var(--line); color: var(--page-sub); }
+.tag.new { background: var(--page-fg); color: var(--page); border-color: var(--page-fg); }
+.cap { font-size: 13px; color: var(--page-sub); line-height: 1.5; max-width: 330px; }
+.cap ul { margin: 0; padding-left: 18px; } .cap li { margin: 2px 0; }
+.tbl-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); max-width: 900px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; min-width: 560px; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.5; }
+tr:last-child td { border-bottom: 0; }
+th { font-size: 12px; color: var(--page-sub); font-weight: 600; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+td.was { color: var(--page-sub); }
+code { background: var(--line); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+.note { margin-top: 18px; font-size: 13px; color: var(--page-sub); max-width: 70ch; line-height: 1.6; }
+
+.phone { width: 330px; max-width: 100%; height: 700px; border-radius: 38px; background: var(--bg); border: 8px solid #000; position: relative; overflow: hidden; box-shadow: 0 0 0 1px var(--line); color: var(--text); font-size: 14px; }
+.phone.light { --bg: #F2F2F7; --surface: #E4E4EA; --card: #FFFFFF; --border: #D9D9DE; --text: #1C1C1E; --text2: #6C6C70; --text2s: #3A3A3C; --primary: #30DEE4; --on-primary: #04342C; --accent: #C9861A; }
+.phone.light .tabbar { background: #FFFFFFE6; border-color: #0000001a; }
+.phone.light .tabbar .on, .phone.light .seg .on, .phone.light .link { color: var(--text); }
+.phone.light .empty-ic svg { stroke: var(--text2s); }
+.pad { padding: 14px 16px 0; }
+.tabbar { position: absolute; left: 12px; right: 12px; bottom: 14px; height: 54px; border-radius: 27px; background: #20242Bee; border: 1px solid #ffffff24; display: flex; justify-content: space-around; align-items: center; font-size: 11px; color: var(--text2s); }
+.tabbar .on { color: var(--primary); font-weight: 700; }
+.mode { display: flex; background: var(--card); border: 1px solid var(--border); border-radius: 22px; padding: 4px; }
+.mode div { flex: 1; text-align: center; padding: 9px; border-radius: 18px; font-size: 14px; font-weight: 600; color: var(--text2); }
+.mode .on { background: var(--primary); color: var(--on-primary); }
+
+/* 현재 */
+.o-title { font-size: 26px; font-weight: 700; margin-top: 18px; }
+.o-sub { font-size: 14px; color: var(--text2); margin: 4px 0 16px; }
+.o-card { display: flex; align-items: center; gap: 12px; background: var(--surface); border: 1px solid #333; border-radius: 16px; padding: 14px; margin-bottom: 10px; position: relative; }
+.o-ic { width: 52px; height: 52px; border-radius: 14px; background: #89AFB5; flex: none; display: grid; place-items: center; color: #0F1115; font-size: 22px; font-weight: 700; }
+.o-ic.c { background: var(--primary); }
+.o-card b { font-size: 16px; } .o-card small { display: block; font-size: 13px; color: var(--text2); margin-top: 3px; }
+.o-card i { font-style: normal; font-size: 11px; background: #333; border-radius: 8px; padding: 2px 7px; margin-left: 6px; color: var(--text2s); }
+.o-card .ch { margin-left: auto; color: #666; font-size: 20px; }
+.o-card .dot { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 4px; background: var(--red); }
+.o-tip { background: var(--surface); border-radius: 14px; padding: 12px; font-size: 12px; color: var(--text2); line-height: 1.6; }
+.o-tip b { display: block; color: var(--text); font-size: 14px; margin-bottom: 4px; }
+
+/* 제안 */
+.sec-h { display: flex; justify-content: space-between; align-items: baseline; margin: 18px 0 9px; }
+.sec-h b { font-size: 17px; font-weight: 600; } .link { font-size: 13px; color: var(--primary); font-weight: 600; }
+.next { border-radius: 16px; overflow: hidden; background: var(--card); border: 1px solid var(--border); }
+.next-ph { height: 96px; background: linear-gradient(135deg, #2f6f7a, #1b3a52); position: relative; }
+.next-ph span { position: absolute; left: 10px; top: 10px; background: var(--primary); color: var(--on-primary); border-radius: 9px; padding: 3px 9px; font-size: 12px; font-weight: 700; }
+.next-ph em { position: absolute; right: 10px; top: 10px; font-style: normal; background: #0F1115c7; color: #fff; border-radius: 9px; padding: 3px 9px; font-size: 12px; font-weight: 600; }
+.next-b { padding: 10px 12px 12px; } .next-b b { font-size: 16px; font-weight: 600; } .next-b div { font-size: 13px; color: var(--text2); margin-top: 3px; }
+.seg { display: flex; gap: 18px; border-bottom: 1px solid var(--border); margin-top: 18px; }
+.seg div { padding: 9px 0; font-size: 15px; font-weight: 600; color: var(--text2); position: relative; }
+.seg .on { color: var(--primary); box-shadow: inset 0 -2px 0 var(--primary); }
+.seg small { font-size: 12px; font-weight: 500; margin-left: 3px; }
+.seg .n::after { content: ""; position: absolute; top: 8px; right: -8px; width: 6px; height: 6px; border-radius: 3px; background: var(--red); }
+.it { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.it.last { border-bottom: 0; }
+.th { width: 68px; height: 68px; border-radius: 12px; flex: none; }
+.p1 { background: linear-gradient(135deg, #2f6f7a, #1b3a52); } .p2 { background: linear-gradient(135deg, #7a5a2f, #3a2a1b); }
+.p3 { background: linear-gradient(135deg, #3f7a4a, #1b3a28); } .p4 { background: linear-gradient(135deg, #5a3f7a, #271b3a); }
+.it-m { min-width: 0; flex: 1; }
+.it-w { font-size: 12px; font-weight: 600; color: var(--text2s); }
+.it-w i { font-style: normal; margin-left: 6px; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 1px 6px; background: #3AF8FF29; color: var(--text2s); }
+.it-t { font-size: 15px; font-weight: 600; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.it-s { font-size: 12px; color: var(--text2); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.it-a { align-self: center; flex: none; font-size: 12px; font-weight: 600; border-radius: 14px; padding: 7px 11px; background: var(--primary); color: var(--on-primary); }
+.it-a.g { background: var(--surface); color: var(--text2s); }
+.fab { position: absolute; right: 16px; bottom: 82px; background: var(--primary); color: var(--on-primary); font-weight: 700; font-size: 14px; border-radius: 24px; padding: 13px 18px; box-shadow: 0 6px 16px #0006; }
+.empty { text-align: center; padding: 30px 12px 0; }
+.empty-ic { width: 64px; height: 64px; border-radius: 32px; background: #3AF8FF29; display: grid; place-items: center; margin: 0 auto 14px; }
+.empty-ic svg { width: 28px; height: 28px; stroke: var(--primary); fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.empty b { font-size: 16px; font-weight: 600; } .empty p { font-size: 13px; color: var(--text2); line-height: 1.5; margin: 6px 0 16px; }
+.btns { display: flex; gap: 8px; }
+.btn { flex: 1; text-align: center; padding: 13px; border-radius: 14px; font-weight: 600; font-size: 14px; background: var(--surface); color: var(--text2s); }
+.btn.p { background: var(--primary); color: var(--on-primary); }
+.tipline { margin-top: 14px; font-size: 12px; color: var(--text2); line-height: 1.5; }
+</style>
+
+<div class="wrap">
+  <h1>모임탭 화면 개선안</h1>
+  <p class="lead">현재 모임탭의 "같이 달리기" 화면(<code>screens/ScheduleScreen.js</code>)을 읽고 그린 제안 목업입니다. 아직 구현하지 않았고, 모임 이름과 수치는 예시입니다. "러닝 피드" 쪽은 이번 제안에서 건드리지 않습니다.</p>
+
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr><th>부분</th><th>현재</th><th>제안</th></tr></thead>
+      <tbody>
+        <tr><td>첫 화면</td><td class="was">메뉴 카드 4개(새 모임 만들기 / 참여한 / 만든 / 종료된). 내 모임을 보려면 한 번 더 들어가야 함</td><td>내 모임 목록을 첫 화면에 바로 표시</td></tr>
+        <tr><td>다음 모임</td><td class="was">어디에도 강조되지 않음</td><td>가장 가까운 내 모임을 맨 위 큰 카드로 (D-day, 일시, 장소, 인원)</td></tr>
+        <tr><td>참여 / 만든 / 종료</td><td class="was">각각 별도 화면</td><td>한 화면 안의 탭 3개. 개수와 알림 점은 탭에 표시</td></tr>
+        <tr><td>모임 만들기</td><td class="was">메뉴 카드 중 하나</td><td>화면 오른쪽 아래 고정 버튼</td></tr>
+        <tr><td>러닝매너 작성</td><td class="was">종료된 모임 화면에 들어가서 카드를 눌러야 함</td><td>종료 탭의 각 모임에 "러닝매너 작성" 버튼</td></tr>
+        <tr><td>제목·팁</td><td class="was">큰 제목 "모임" + 부제목, 맨 아래 팁 3줄 상자</td><td>제목과 부제목 제거, 팁은 목록 아래 한 줄</td></tr>
+        <tr><td>색</td><td class="was">아이콘 바탕 회청색 고정값, 테두리 <code>#333333</code>, 화살표 <code>#666666</code></td><td>테마 색으로 통일</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>다크 버전</h2>
+  <p class="sec-sub">맨 왼쪽이 현재, 나머지 셋이 제안입니다.</p>
+  <div class="row">
+    <div class="col">
+      <span class="tag">현재</span>
+      <div class="phone">
+        <div class="pad">
+          <div class="mode"><div class="on">같이 달리기</div><div>러닝 피드</div></div>
+          <div class="o-title">모임</div>
+          <div class="o-sub">러닝 모임을 만들고 관리해보세요</div>
+          <div class="o-card"><div class="o-ic c">+</div><div><b>새 모임 만들기</b><small>새 모임을 만들고 함께 달려보세요</small></div><span class="ch">›</span></div>
+          <div class="o-card"><span class="dot"></span><div class="o-ic">👥</div><div><b>내가 참여한 모임<i>2개</i></b><small>참여한 모임을 확인·관리하세요</small></div><span class="ch">›</span></div>
+          <div class="o-card"><div class="o-ic">✎</div><div><b>내가 만든 모임<i>1개</i></b><small>만든 모임과 참여자를 관리하세요</small></div><span class="ch">›</span></div>
+          <div class="o-card"><span class="dot"></span><div class="o-ic c">✓</div><div><b>종료된 모임<i>5개</i></b><small>종료된 모임의 러닝매너를 작성하세요</small></div><span class="ch">›</span></div>
+          <div class="o-tip"><b>💡 모임 관리 팁</b>모임 생성 시 상세한 정보를 입력하면 더 많은 참여자를 모을 수 있어요…</div>
+        </div>
+        <div class="tabbar"><span>홈</span><span class="on">모임</span><span>지도</span><span>커뮤니티</span><span>프로필</span></div>
+      </div>
+      <div class="cap">첫 화면에는 메뉴만 있고 실제 모임 정보는 보이지 않습니다.</div>
+    </div>
+
+    <div class="col" data-light="참여 중">
+      <span class="tag new">제안: 참여 중</span>
+      <div class="phone">
+        <div class="pad">
+          <div class="mode"><div class="on">같이 달리기</div><div>러닝 피드</div></div>
+          <div class="sec-h"><b>다가오는 내 모임</b></div>
+          <div class="next">
+            <div class="next-ph"><span>D-1</span><em>내일 06:30</em></div>
+            <div class="next-b"><b>여의도 한강 5K 새벽런</b><div>여의도 한강공원 물빛광장 · 10/12명</div></div>
+          </div>
+          <div class="seg"><div class="on">참여 중<small>2</small></div><div>내가 만든<small>1</small></div><div class="n">종료<small>5</small></div></div>
+          <div class="it">
+            <div class="th p1"></div>
+            <div class="it-m"><div class="it-w">내일 06:30<i>D-1</i></div><div class="it-t">여의도 한강 5K 새벽런</div><div class="it-s">물빛광장 · 5km · 10/12명</div></div>
+          </div>
+          <div class="it last">
+            <div class="th p4"></div>
+            <div class="it-m"><div class="it-w">토 19:30<i>D-4</i></div><div class="it-t">반포 야간 인터벌</div><div class="it-s">반포한강공원 · 8km · 6/10명</div></div>
+          </div>
+          <div class="tipline">참여한 모임은 시작 24시간 전까지 취소할 수 있어요.</div>
+        </div>
+        <div class="fab">+ 모임 만들기</div>
+        <div class="tabbar"><span>홈</span><span class="on">모임</span><span>지도</span><span>커뮤니티</span><span>프로필</span></div>
+      </div>
+      <div class="cap"><ul><li>탭을 열면 내 다음 모임과 참여 중인 목록이 바로 보입니다.</li><li>항목을 누르면 지금처럼 모임 상세로 갑니다.</li><li>종료 탭의 빨간 점은 작성할 러닝매너가 있다는 뜻입니다.</li></ul></div>
+    </div>
+
+    <div class="col" data-light="종료">
+      <span class="tag new">제안: 종료</span>
+      <div class="phone">
+        <div class="pad">
+          <div class="mode"><div class="on">같이 달리기</div><div>러닝 피드</div></div>
+          <div class="sec-h"><b>다가오는 내 모임</b></div>
+          <div class="next">
+            <div class="next-ph"><span>D-1</span><em>내일 06:30</em></div>
+            <div class="next-b"><b>여의도 한강 5K 새벽런</b><div>여의도 한강공원 물빛광장 · 10/12명</div></div>
+          </div>
+          <div class="seg"><div>참여 중<small>2</small></div><div>내가 만든<small>1</small></div><div class="on n">종료<small>5</small></div></div>
+          <div class="it">
+            <div class="th p3"></div>
+            <div class="it-m"><div class="it-w">11월 21일 (토)</div><div class="it-t">잠실 한강 10K LSD</div><div class="it-s">잠실한강공원 · 8명 참여</div></div>
+            <div class="it-a">러닝매너 작성</div>
+          </div>
+          <div class="it">
+            <div class="th p2"></div>
+            <div class="it-m"><div class="it-w">11월 15일 (일)</div><div class="it-t">뚝섬 모닝 조깅</div><div class="it-s">뚝섬한강공원 · 5명 참여</div></div>
+            <div class="it-a g">작성 완료</div>
+          </div>
+        </div>
+        <div class="fab">+ 모임 만들기</div>
+        <div class="tabbar"><span>홈</span><span class="on">모임</span><span>지도</span><span>커뮤니티</span><span>프로필</span></div>
+      </div>
+      <div class="cap"><ul><li>아직 작성하지 않은 모임에만 시안 버튼이 뜹니다.</li><li>"내가 만든" 탭은 같은 목록 모양에 수정·삭제 메뉴(⋯)가 붙습니다.</li></ul></div>
+    </div>
+
+    <div class="col" data-light="비었을 때">
+      <span class="tag new">제안: 비었을 때</span>
+      <div class="phone">
+        <div class="pad">
+          <div class="mode"><div class="on">같이 달리기</div><div>러닝 피드</div></div>
+          <div class="seg"><div class="on">참여 중<small>0</small></div><div>내가 만든<small>0</small></div><div>종료<small>0</small></div></div>
+          <div class="empty">
+            <div class="empty-ic"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.700 6 6"/><circle cx="17" cy="9" r="2.3"/><path d="M16 14.200c2.800.2 5 2.600 5 5.800"/></svg></div>
+            <b>참여 중인 모임이 없어요</b>
+            <p>주변 모임에 참여하거나<br>직접 모임을 열어 보세요.</p>
+            <div class="btns"><div class="btn">모임 찾기</div><div class="btn p">모임 만들기</div></div>
+          </div>
+        </div>
+        <div class="tabbar"><span>홈</span><span class="on">모임</span><span>지도</span><span>커뮤니티</span><span>프로필</span></div>
+      </div>
+      <div class="cap"><ul><li>다가오는 모임이 없으면 큰 카드 자리는 숨깁니다.</li><li>"모임 찾기"는 지도 탭의 모임 목록으로 갑니다.</li><li>버튼이 화면 안에 있으므로 오른쪽 아래 고정 버튼은 숨깁니다.</li></ul></div>
+    </div>
+  </div>
+
+  <h2>화이트 버전 (밝은 테마)</h2>
+  <p class="sec-sub">같은 제안 화면 3개를 밝은 테마 색으로 그린 것입니다. 밝은 배경에서는 시안 글자가 잘 안 보여서 선택된 탭 글자는 본문 색을 쓰고, 시안은 밑줄과 버튼 바탕에만 씁니다.</p>
+  <div class="row" id="light-row"></div>
+
+  <p class="note">바꾸지 않는 것: "같이 달리기 / 러닝 피드" 전환, 러닝 피드 화면, 모임 상세 화면, 참여·나가기·수정·삭제·러닝매너 작성 동작과 알림 점 규칙. 구현하면 iOS와 Android 양쪽 <code>ScheduleScreen.js</code>를 각각 고쳐야 합니다.</p>
+</div>
+<script>
+// 제안 화면(다크)을 복제해 밝은 테마 색으로 한 벌 더 보여준다
+(function () {
+  var row = document.getElementById('light-row');
+  document.querySelectorAll('[data-light]').forEach(function (src) {
+    var col = src.cloneNode(true);
+    col.querySelector('.phone').classList.add('light');
+    col.querySelector('.tag').textContent = '화이트: ' + src.getAttribute('data-light');
+    var cap = col.querySelector('.cap');
+    if (cap) cap.remove();
+    row.appendChild(col);
+  });
+})();
+</script>
