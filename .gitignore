@@ -61,3 +61,7 @@ upload_cert.der
 # IDE
 .idea/
 *.iml
+
+# 도구 캐시·산출물 (다시 만들 수 있음)
+graphify-out/
+marketing/
