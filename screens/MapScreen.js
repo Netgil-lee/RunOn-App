@@ -1587,9 +1587,14 @@ const MapScreen = ({ navigation, route }) => {
           </View>
         )}
 
-        {!isSearchMode && (
-          <TouchableOpacity style={[styles.runningStartFab, { bottom: tabBarSpace + 110 }]} onPress={handleRunningStart}>
-            <Ionicons name="play" size={18} color="#000000" />
+        {/* 접힌 시트 바로 위. 시트를 펼치면 가려지므로 접혀 있을 때만 보여 준다 */}
+        {!isSearchMode && currentSheetIndex <= 0 && (
+          <TouchableOpacity
+            style={[styles.runningStartFab, { bottom: tabBarSpace + SHEET_COLLAPSED_VISIBLE_HEIGHT + 14 }]}
+            onPress={handleRunningStart}
+            accessibilityRole="button"
+          >
+            <Ionicons name="play" size={18} color={colors.ON_PRIMARY} />
             <Text style={styles.runningStartFabText}>러닝 시작</Text>
           </TouchableOpacity>
         )}
@@ -2234,16 +2239,16 @@ const createStyles = (colors) => StyleSheet.create({
   },
   runningStartFab: {
     position: 'absolute',
-    right: 20,
-    bottom: 110,
+    right: 16,
     zIndex: 220,
     backgroundColor: colors.PRIMARY,
-    borderRadius: 24,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
+    height: 56,
+    borderRadius: 28,
+    paddingLeft: 18,
+    paddingRight: 22,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
@@ -2251,9 +2256,9 @@ const createStyles = (colors) => StyleSheet.create({
     elevation: 7,
   },
   runningStartFabText: {
-    color: '#000000',
-    fontSize: 14,
-    fontWeight: '700',
+    color: colors.ON_PRIMARY,
+    fontSize: 17,
+    fontWeight: '800',
   },
   bottomSheetBackground: {
     backgroundColor: colors.BACKGROUND, // 바텀시트 배경 = BACKGROUND

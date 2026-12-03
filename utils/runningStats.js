@@ -283,3 +283,63 @@ export const isCurrentPeriod = (period, anchorDate) => {
   const target = getPeriodRange(period, anchorDate);
   return current.rangeStart.getTime() === target.rangeStart.getTime();
 };
+
+/**
+ * 기록이 있는 가장 최근 구간의 인덱스 (화면을 열었을 때 처음 골라 둘 구간)
+ * @param {Array} buckets - buildPeriodStats의 buckets
+ * @returns {number|null} 인덱스, 기록이 하나도 없으면 null
+ */
+export const getLatestActiveBucketIndex = (buckets) => {
+  for (let index = (buckets || []).length - 1; index >= 0; index -= 1) {
+    if (buckets[index].runCount > 0) return index;
+  }
+  return null;
+};
+
+/**
+ * 직전 기간과의 거리 차이
+ * @param {number} currentMeters - 이번 기간 거리
+ * @param {number} previousMeters - 직전 기간 거리
+ * @returns {{ direction: 'up'|'down'|'same', meters: number }|null} 직전 기간 기록이 없으면 null
+ */
+export const getDistanceDelta = (currentMeters, previousMeters) => {
+  if (!(previousMeters > 0)) return null;
+  const diff = (currentMeters || 0) - previousMeters;
+  return {
+    direction: diff > 0 ? 'up' : diff < 0 ? 'down' : 'same',
+    meters: Math.abs(diff),
+  };
+};
+
+/**
+ * 달력 칸의 색 단계: 0(기록 없음) ~ 3(그 달에서 많이 달린 날)
+ * @param {number} distanceMeters - 그날 거리
+ * @param {number} maxDistanceMeters - 그 달에서 가장 많이 달린 날의 거리
+ * @returns {0|1|2|3} 색 단계
+ */
+export const getHeatLevel = (distanceMeters, maxDistanceMeters) => {
+  if (!(distanceMeters > 0) || !(maxDistanceMeters > 0)) return 0;
+  const ratio = distanceMeters / maxDistanceMeters;
+  if (ratio >= 0.8) return 3;
+  if (ratio >= 0.55) return 2;
+  return 1;
+};
+
+/** 월요일부터 시작하는 달력에서 1일 앞에 비워 둘 칸 수 */
+export const getCalendarLeadingBlanks = (monthStart) => (monthStart.getDay() + 6) % 7;
+
+/**
+ * 거리가 많은 순서로 구간을 고른다 (기록이 있는 구간만)
+ * @param {Array} buckets - buildPeriodStats의 buckets
+ * @param {number} count - 고를 개수
+ * @returns {Array} 구간 배열
+ */
+export const getTopBuckets = (buckets, count = 3) => (buckets || [])
+  .filter((bucket) => bucket.runCount > 0)
+  .sort((a, b) => b.distanceMeters - a.distanceMeters)
+  .slice(0, count);
+
+/** 한 달 평균을 낼 때 나눌 개월 수: 올해는 이번 달까지, 지난 해는 12 */
+export const getElapsedMonths = (yearStart, today = new Date()) => (
+  yearStart.getFullYear() === today.getFullYear() ? today.getMonth() + 1 : 12
+);

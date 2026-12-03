@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **RunOn** — iOS 전용 러닝 커뮤니티 앱 (React Native + Expo, Firebase 백엔드)
 - Bundle ID: `com.runon.app`
-- 현재 버전: `1.1.51` (buildNumber: `204`)
+- 현재 버전: `1.1.54` (buildNumber: `207`)
 - Firebase 프로젝트: `runon-production-app`
 - EAS 프로젝트 ID: `b2ec1d33-1054-4404-b072-623c6cd66588`
 
@@ -82,6 +82,7 @@ BottomTab 5개: `홈(HomeTab)` / `모임(ScheduleTab)` / `지도(MapTab)` / `커
 - 거리 계산: Haversine 공식 내장, 중복/이상 좌표 필터링 (2.5초/8m 윈도우)
 - 세션 복구: 앱 종료 후 재진입 시 `runningTrackingSessionService.load()`로 자동 복구
 - 완료 후 Apple Fitness(HealthKit)에 운동 기록 저장 → `RunningResult` 화면으로 이동
+- 화면: 종료는 "길게 눌러 종료"(0.9초), 종료 직후 요약과 `RunningResult`는 `components/RunSummary.js`를 함께 쓰고 숫자 표시는 `utils/runDisplay.js`. 스펙과 결정 기록은 `design/running-tracker-redesign/`
 
 ### 홈 (`screens/HomeScreen.js`)
 

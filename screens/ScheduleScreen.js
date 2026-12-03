@@ -43,6 +43,8 @@ import { recordMeetingLocation } from '../services/userActivityService';
 import kakaoPlacesService from '../services/kakaoPlacesService';
 import { useTheme } from '../contexts/ThemeContext';
 import { isRunOnWorkoutSource, mergeRunningWorkouts } from '../utils/runningWorkouts';
+import runningStatsService from '../services/runningStatsService';
+import { buildPeriodStats, PERIOD_WEEK, formatKm } from '../utils/runningStats';
 import { parseEventStart, getUpcomingEvents, formatDdayLabel } from '../utils/eventDateTime';
 import {
   formatMyEventDate,
@@ -251,6 +253,59 @@ const ScheduleScreen = ({ navigation, route }) => {
       return next;
     });
   }, [persistFeedMeta]);
+
+  // RunOn으로 측정한 기록 삭제 (카드의 ⋯ 버튼과 길게 누르기가 함께 쓴다)
+  const confirmDeleteWorkout = (workout) => {
+    Alert.alert(
+      '러닝 기록 삭제',
+      'RunOn 측정 기록을 삭제하시겠어요?',
+      [
+        { text: '취소', style: 'cancel' },
+        {
+          text: '삭제',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await runOnRunningService.deleteRecord(workout.id);
+              setFeedMetaMap((prev) => {
+                const next = { ...prev };
+                delete next[workout.id];
+                persistFeedMeta(next);
+                return next;
+              });
+              setMemoDraftMap((prev) => {
+                const next = { ...prev };
+                delete next[workout.id];
+                return next;
+              });
+              await loadRunningFeed();
+            } catch (error) {
+              Alert.alert('오류', '기록 삭제에 실패했습니다.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  // 이번 주(월~일) 거리·횟수: 홈·러닝 통계와 같은 기록, 같은 집계
+  const [weekSummary, setWeekSummary] = useState({ totalDistanceMeters: 0, runCount: 0 });
+  useEffect(() => {
+    if (mainMode !== 'feed' || !isFocused) return undefined;
+
+    let cancelled = false;
+    runningStatsService
+      .loadAllWorkouts()
+      .then(({ workouts }) => {
+        if (cancelled) return;
+        setWeekSummary(buildPeriodStats(workouts, { period: PERIOD_WEEK, anchorDate: new Date() }).summary);
+      })
+      .catch((error) => console.warn('주간 러닝 요약 조회 실패:', error?.message || error));
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mainMode, isFocused, feedWorkouts.length]);
 
   const handleFeedLikePress = (workout) => {
     if (!workout?.id) return;
@@ -1096,53 +1151,68 @@ const ScheduleScreen = ({ navigation, route }) => {
           </View>
         ) : (
           <>
+            {/* 이번 주 요약 → 러닝 통계 (스펙: design/settings-feed-redesign/README.md) */}
             <TouchableOpacity
-              style={styles.statsEntryButton}
+              style={ts.feedSummary}
               activeOpacity={0.85}
               onPress={() => navigation.navigate('RunningStats')}
+              accessibilityRole="button"
+              accessibilityLabel="러닝 통계 보기"
             >
-              <Ionicons name="stats-chart" size={18} color="#000000" />
-              <Text style={styles.statsEntryButtonText}>러닝 통계 보기</Text>
-              <Ionicons name="chevron-forward" size={18} color="#000000" />
+              <View style={ts.feedSummaryBody}>
+                <Text style={ts.feedSummaryLabel}>이번 주</Text>
+                <Text style={ts.feedSummaryValue}>
+                  {formatKm(weekSummary.totalDistanceMeters, 2)}km
+                  <Text style={ts.feedSummaryCount}> · {weekSummary.runCount}회</Text>
+                </Text>
+              </View>
+              <Text style={ts.feedSummaryLink}>통계 보기</Text>
+              <Ionicons name="chevron-forward" size={16} color={colors.TEXT_SECONDARY_STRONG} />
             </TouchableOpacity>
 
             {isFeedLoading ? (
-              <View style={styles.runningFeedPlaceholderCard}>
+              <View style={ts.feedNotice}>
                 <ActivityIndicator size="small" color={colors.PRIMARY} />
-                <Text style={styles.runningFeedPlaceholderTitle}>러닝 기록을 불러오는 중</Text>
+                <Text style={ts.feedNoticeTitle}>러닝 기록을 불러오는 중</Text>
               </View>
             ) : feedErrorCode ? (
-              <View style={styles.runningFeedPlaceholderCard}>
-                <Ionicons name="warning-outline" size={34} color="#FFCC00" />
-                <Text style={styles.runningFeedPlaceholderTitle}>러닝 기록을 불러오지 못했어요</Text>
-                <Text style={styles.runningFeedPlaceholderText}>
+              <View style={ts.feedNotice}>
+                <Text style={ts.feedNoticeTitle}>러닝 기록을 불러오지 못했어요</Text>
+                <Text style={ts.feedNoticeText}>
                   {feedErrorCode === 'NO_PERMISSION'
                     ? 'Apple Fitness 권한을 확인해주세요.'
                     : '잠시 후 다시 시도해주세요.'}
                 </Text>
-                <TouchableOpacity style={styles.runningFeedRetryButton} onPress={loadRunningFeed}>
-                  <Text style={styles.runningFeedRetryButtonText}>다시 시도</Text>
+                <TouchableOpacity style={ts.feedNoticeButton} onPress={loadRunningFeed} accessibilityRole="button">
+                  <Text style={ts.feedNoticeButtonText}>다시 시도</Text>
                 </TouchableOpacity>
               </View>
             ) : feedWorkouts.length === 0 ? (
-              <View style={styles.runningFeedPlaceholderCard}>
-                <Ionicons name="fitness-outline" size={34} color={colors.PRIMARY} />
-                <Text style={styles.runningFeedPlaceholderTitle}>러닝 기록이 없어요</Text>
-                <Text style={styles.runningFeedPlaceholderText}>
-                  RunOn과 Apple Fitness의 러닝 기록이 여기에 표시됩니다.
+              <View style={ts.feedNotice}>
+                <Text style={ts.feedNoticeTitle}>아직 러닝 기록이 없어요</Text>
+                <Text style={ts.feedNoticeText}>
+                  RunOn으로 달리거나 Apple 건강을 연결하면{'\n'}기록이 여기에 쌓여요.
                 </Text>
+                <TouchableOpacity
+                  style={ts.feedNoticeButton}
+                  onPress={() => navigation.navigate('RunningTracker')}
+                  accessibilityRole="button"
+                >
+                  <Text style={ts.feedNoticeButtonText}>러닝 시작하기</Text>
+                </TouchableOpacity>
               </View>
             ) : (
-              <View style={styles.runningFeedList}>
-                {feedWorkouts.slice(0, feedVisibleCount).map((workout, index, slicedWorkouts) => {
+              <View style={ts.feedList}>
+                {feedWorkouts.slice(0, feedVisibleCount).map((workout) => {
                   const isRunOnWorkout = isRunOnWorkoutSource(workout);
                   const isRunOnLocalWorkout = isRunOnWorkout && `${workout?.id || ''}`.startsWith('runon-');
-                  const isLastItem = index === slicedWorkouts.length - 1;
                   const workoutMeta = feedMetaMap?.[workout.id] || {};
                   const effortLevel = Number.isInteger(workoutMeta?.effortLevel)
                     ? Math.max(0, Math.min(10, workoutMeta.effortLevel))
                     : null;
                   const savedMemo = `${workoutMeta?.memo || ''}`.trim();
+                  const isEffortOpen = expandedEffortWorkoutId === workout.id;
+                  const isMemoOpen = expandedMemoWorkoutId === workout.id;
                   const startedAt = workout.startTime ? new Date(workout.startTime) : null;
                   const dateLabel = startedAt
                     ? startedAt.toLocaleDateString('ko-KR', {
@@ -1157,171 +1227,156 @@ const ScheduleScreen = ({ navigation, route }) => {
                         minute: '2-digit',
                         hour12: true,
                       })
-                    : '-';
+                    : '';
 
                   return (
                     <TouchableOpacity
                       key={workout.id}
-                      style={[styles.runningFeedItemCard, !isLastItem && styles.runningFeedItemDivider]}
+                      style={ts.feedCard}
                       activeOpacity={1}
                       onLongPress={() => {
-                        if (!isRunOnLocalWorkout) return;
-                        Alert.alert(
-                          '러닝 기록 삭제',
-                          'RunOn 측정 기록을 삭제하시겠어요?',
-                          [
-                            { text: '취소', style: 'cancel' },
-                            {
-                              text: '삭제',
-                              style: 'destructive',
-                              onPress: async () => {
-                                try {
-                                  await runOnRunningService.deleteRecord(workout.id);
-                                  setFeedMetaMap((prev) => {
-                                    const next = { ...prev };
-                                    delete next[workout.id];
-                                    persistFeedMeta(next);
-                                    return next;
-                                  });
-                                  setMemoDraftMap((prev) => {
-                                    const next = { ...prev };
-                                    delete next[workout.id];
-                                    return next;
-                                  });
-                                  await loadRunningFeed();
-                                } catch (error) {
-                                  Alert.alert('오류', '기록 삭제에 실패했습니다.');
-                                }
-                              },
-                            },
-                          ]
-                        );
+                        if (isRunOnLocalWorkout) confirmDeleteWorkout(workout);
                       }}
                       delayLongPress={350}
                     >
-                      <View style={styles.runningFeedItemHeader}>
-                        <View>
-                          <Text style={styles.runningFeedItemDate}>{dateLabel}</Text>
-                          <View style={[styles.runningFeedSourceBadge, isRunOnWorkout && styles.runningFeedSourceBadgeRunOn]}>
-                            <Text style={[styles.runningFeedSourceBadgeText, isRunOnWorkout && styles.runningFeedSourceBadgeTextRunOn]}>
-                              {workout.sourceLabel || 'RunOn'}
-                            </Text>
-                          </View>
-                        </View>
-                        <Text style={styles.runningFeedItemTime}>{timeLabel}</Text>
+                      <View style={ts.feedHead}>
+                        <Text style={ts.feedWhen} numberOfLines={1}>
+                          {[dateLabel, timeLabel].filter(Boolean).join(' · ')}
+                        </Text>
+                        {isRunOnLocalWorkout && (
+                          <TouchableOpacity
+                            style={ts.feedMore}
+                            onPress={() => confirmDeleteWorkout(workout)}
+                            accessibilityRole="button"
+                            accessibilityLabel="기록 삭제"
+                          >
+                            <Ionicons name="ellipsis-horizontal" size={20} color={colors.TEXT_SECONDARY} />
+                          </TouchableOpacity>
+                        )}
                       </View>
 
-                      <View style={styles.runningFeedStatRow}>
-                        <View style={styles.runningFeedStatItem}>
-                          <Text style={styles.runningFeedStatLabel}>Distance</Text>
-                          <Text style={styles.runningFeedStatValue}>{workout.distance}</Text>
+                      <View style={ts.feedChips}>
+                        <View style={[ts.feedChip, isRunOnWorkout && ts.feedChipRunOn]}>
+                          <Text style={[ts.feedChipText, isRunOnWorkout && ts.feedChipTextRunOn]}>
+                            {workout.sourceLabel || 'RunOn'}
+                          </Text>
                         </View>
-                        <View style={styles.runningFeedStatItem}>
-                          <Text style={styles.runningFeedStatLabel}>Pace</Text>
-                          <Text style={styles.runningFeedStatValue}>{workout.pace}</Text>
-                        </View>
-                        <View style={styles.runningFeedStatItem}>
-                          <Text style={styles.runningFeedStatLabel}>Time</Text>
-                          <Text style={styles.runningFeedStatValue}>{workout.duration}</Text>
-                        </View>
+                        {effortLevel !== null && (
+                          <View style={ts.feedChip}>
+                            <View style={[ts.feedChipDot, { backgroundColor: EFFORT_COLORS[effortLevel] || colors.PRIMARY }]} />
+                            <Text style={ts.feedChipText}>강도 {effortLevel}/10</Text>
+                          </View>
+                        )}
                       </View>
 
                       {Array.isArray(workout.routeCoordinates) && workout.routeCoordinates.length >= 2 && (
-                        <View style={styles.runningFeedMapWrapper}>
+                        <View style={ts.feedMap}>
                           <RouteMapSnapshot
                             coordinates={workout.routeCoordinates}
                             workoutId={workout.id}
+                            // 카드 안쪽 폭과 같아야 경로가 가운데 온다: 목록 여백 32 + 카드 테두리 2 + 지도 여백 32
+                            width={Dimensions.get('window').width - 66}
                           />
                         </View>
                       )}
 
-                      <View style={styles.runningFeedFooter}>
-                        <View style={styles.runningFeedActionButtons}>
-                          <TouchableOpacity
-                            style={styles.runningFeedIconButton}
-                            onPress={() => handleFeedLikePress(workout)}
-                          >
-                            <Ionicons
-                              name={effortLevel !== null ? 'heart' : 'heart-outline'}
-                              size={22}
-                              color={colors.TEXT}
-                            />
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={styles.runningFeedIconButton}
-                            onPress={() => handleFeedMemoPress(workout)}
-                          >
-                            <Ionicons
-                              name={savedMemo ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
-                              size={22}
-                              color={colors.TEXT}
-                            />
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={styles.runningFeedIconButton}
-                            onPress={() => handleFeedSharePress(workout)}
-                          >
-                            <Ionicons name="share-social-outline" size={22} color={colors.TEXT} />
-                          </TouchableOpacity>
-                        </View>
+                      <View style={ts.feedStats}>
+                        {[
+                          { label: '거리', value: workout.distance },
+                          { label: '페이스', value: workout.pace },
+                          { label: '시간', value: workout.duration },
+                        ].map((stat) => (
+                          <View key={stat.label} style={ts.feedStat}>
+                            <Text style={ts.feedStatValue} numberOfLines={1} adjustsFontSizeToFit>{stat.value}</Text>
+                            <Text style={ts.feedStatLabel}>{stat.label}</Text>
+                          </View>
+                        ))}
                       </View>
 
-                      {expandedEffortWorkoutId === workout.id && (
-                        <View style={styles.runningFeedEffortContainer}>
-                          <View style={styles.runningFeedEffortHeader}>
-                            <Text style={styles.runningFeedEffortTitle}>훈련 강도</Text>
-                            <Text style={styles.runningFeedEffortValue}>{effortLevel ?? 0}/10</Text>
+                      {/* 저장한 메모는 접혀 있어도 보인다 */}
+                      {!!savedMemo && !isMemoOpen && (
+                        <Text style={ts.feedMemo}>{savedMemo}</Text>
+                      )}
+
+                      {isEffortOpen && (
+                        <View style={ts.feedPanel}>
+                          <View style={ts.feedPanelHead}>
+                            <Text style={ts.feedPanelTitle}>오늘 훈련 강도는 어땠나요?</Text>
+                            <Text style={ts.feedPanelValue}>{effortLevel ?? 0} / 10</Text>
                           </View>
-                          <View style={styles.runningFeedEffortScaleRow}>
+                          <View style={ts.feedEffortRow}>
                             {Array.from({ length: 11 }).map((_, level) => {
                               const isActive = effortLevel !== null && level <= effortLevel;
-                              const activeColor = EFFORT_COLORS[level] || colors.PRIMARY;
                               return (
                                 <TouchableOpacity
                                   key={`${workout.id}-effort-${level}`}
-                                  style={styles.runningFeedEffortTapArea}
+                                  style={ts.feedEffortTap}
                                   onPress={() => handleEffortSelect(workout.id, level)}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`강도 ${level}`}
                                 >
                                   <View
                                     style={[
-                                      styles.runningFeedEffortBar,
-                                      isActive
-                                        ? { backgroundColor: activeColor, borderColor: activeColor }
-                                        : styles.runningFeedEffortBarInactive,
+                                      ts.feedEffortBar,
+                                      isActive && { backgroundColor: EFFORT_COLORS[level] || colors.PRIMARY },
                                     ]}
                                   />
                                 </TouchableOpacity>
                               );
                             })}
                           </View>
-                          <View style={styles.runningFeedEffortLabels}>
-                            <Text style={styles.runningFeedEffortLabelText}>0</Text>
-                            <Text style={styles.runningFeedEffortLabelText}>10</Text>
+                          <View style={ts.feedEffortLabels}>
+                            <Text style={ts.feedEffortLabel}>가벼움</Text>
+                            <Text style={ts.feedEffortLabel}>보통</Text>
+                            <Text style={ts.feedEffortLabel}>최대</Text>
                           </View>
                         </View>
                       )}
 
-                      {expandedMemoWorkoutId === workout.id && (
-                        <View style={styles.runningFeedMemoContainer}>
+                      {isMemoOpen && (
+                        <View style={ts.feedPanel}>
                           <TextInput
-                            style={styles.runningFeedMemoInput}
+                            style={ts.feedMemoInput}
                             placeholder="메모를 입력하세요"
-                            placeholderTextColor="#77777D"
+                            placeholderTextColor={colors.TEXT_SECONDARY}
                             multiline
                             value={memoDraftMap?.[workout.id] ?? savedMemo}
                             onChangeText={(text) => handleMemoDraftChange(workout.id, text)}
                           />
-                          <View style={styles.runningFeedMemoFooter}>
-                            <Text style={styles.runningFeedMemoHint}>로컬에 저장됩니다</Text>
+                          <View style={ts.feedPanelHead}>
+                            <Text style={ts.feedEffortLabel}>이 기기에만 저장돼요</Text>
                             <TouchableOpacity
-                              style={styles.runningFeedMemoSaveButton}
+                              style={ts.feedMemoSave}
                               onPress={() => handleFeedMemoSave(workout.id)}
+                              accessibilityRole="button"
                             >
-                              <Text style={styles.runningFeedMemoSaveButtonText}>저장</Text>
+                              <Text style={ts.feedMemoSaveText}>저장</Text>
                             </TouchableOpacity>
                           </View>
                         </View>
                       )}
+
+                      <View style={ts.feedActions}>
+                        {[
+                          { label: '강도', icon: 'speedometer-outline', on: isEffortOpen, onPress: () => handleFeedLikePress(workout) },
+                          { label: '메모', icon: 'create-outline', on: isMemoOpen, onPress: () => handleFeedMemoPress(workout) },
+                          { label: '공유', icon: 'share-outline', on: false, onPress: () => handleFeedSharePress(workout) },
+                        ].map((action) => (
+                          <TouchableOpacity
+                            key={action.label}
+                            style={ts.feedAction}
+                            onPress={action.onPress}
+                            accessibilityRole="button"
+                          >
+                            <Ionicons
+                              name={action.icon}
+                              size={18}
+                              color={action.on ? colors.TEXT : colors.TEXT_SECONDARY_STRONG}
+                            />
+                            <Text style={[ts.feedActionText, action.on && ts.feedActionTextOn]}>{action.label}</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
                     </TouchableOpacity>
                   );
                 })}
@@ -4135,6 +4190,278 @@ const createTabStyles = (colors, isDark) => {
       fontFamily: 'Pretendard-Bold',
       color: colors.ON_PRIMARY,
     },
+
+    // 러닝 피드 (확정안: design/settings-feed-redesign/README.md)
+    feedSummary: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      marginHorizontal: 16,
+      marginBottom: 12,
+      padding: 16,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: cardBg,
+    },
+    feedSummaryBody: {
+      flex: 1,
+    },
+    feedSummaryLabel: {
+      fontSize: 13,
+      color: colors.TEXT_SECONDARY,
+      fontFamily: 'Pretendard-Regular',
+    },
+    feedSummaryValue: {
+      marginTop: 2,
+      fontSize: 22,
+      color: colors.TEXT,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedSummaryCount: {
+      fontSize: 14,
+      color: colors.TEXT_SECONDARY,
+      fontFamily: 'Pretendard-SemiBold',
+    },
+    feedSummaryLink: {
+      fontSize: 14,
+      color: colors.TEXT_SECONDARY_STRONG,
+      fontFamily: 'Pretendard-SemiBold',
+    },
+    feedNotice: {
+      alignItems: 'center',
+      marginHorizontal: 16,
+      paddingVertical: 28,
+      paddingHorizontal: 16,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: cardBg,
+      gap: 6,
+    },
+    feedNoticeTitle: {
+      fontSize: 16,
+      color: colors.TEXT,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedNoticeText: {
+      fontSize: 13,
+      lineHeight: 19,
+      color: colors.TEXT_SECONDARY,
+      textAlign: 'center',
+      fontFamily: 'Pretendard-Regular',
+    },
+    feedNoticeButton: {
+      marginTop: 8,
+      height: 44,
+      paddingHorizontal: 18,
+      borderRadius: 12,
+      backgroundColor: colors.PRIMARY,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    feedNoticeButtonText: {
+      fontSize: 15,
+      color: colors.ON_PRIMARY,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedList: {
+      paddingHorizontal: 16,
+      gap: 12,
+    },
+    feedCard: {
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: cardBg,
+      overflow: 'hidden',
+    },
+    feedHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: 50,
+      paddingLeft: 16,
+      paddingRight: 2,
+      paddingTop: 6,
+    },
+    feedWhen: {
+      flex: 1,
+      fontSize: 16,
+      color: colors.TEXT,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedMore: {
+      width: 44,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    feedChips: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      paddingHorizontal: 16,
+      paddingBottom: 12,
+    },
+    feedChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      height: 26,
+      paddingHorizontal: 9,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+    },
+    feedChipRunOn: {
+      borderColor: colors.PRIMARY,
+      backgroundColor: tintBg,
+    },
+    feedChipText: {
+      fontSize: 12,
+      color: colors.TEXT_SECONDARY_STRONG,
+      fontFamily: 'Pretendard-SemiBold',
+    },
+    feedChipTextRunOn: {
+      color: colors.TEXT,
+    },
+    feedChipDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+    feedMap: {
+      marginHorizontal: 16,
+      borderRadius: 12,
+      overflow: 'hidden',
+    },
+    feedStats: {
+      flexDirection: 'row',
+      gap: 8,
+      paddingHorizontal: 16,
+      paddingTop: 14,
+    },
+    feedStat: {
+      flex: 1,
+    },
+    feedStatValue: {
+      fontSize: 22,
+      color: colors.TEXT,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedStatLabel: {
+      marginTop: 2,
+      fontSize: 13,
+      color: colors.TEXT_SECONDARY,
+      fontFamily: 'Pretendard-Regular',
+    },
+    feedMemo: {
+      marginHorizontal: 16,
+      marginTop: 12,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
+      borderRadius: 10,
+      overflow: 'hidden',
+      backgroundColor: raisedBg,
+      fontSize: 14,
+      lineHeight: 20,
+      color: colors.TEXT_SECONDARY_STRONG,
+      fontFamily: 'Pretendard-Regular',
+    },
+    feedPanel: {
+      marginHorizontal: 16,
+      marginTop: 12,
+      padding: 14,
+      borderRadius: 12,
+      backgroundColor: raisedBg,
+      gap: 10,
+    },
+    feedPanelHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    feedPanelTitle: {
+      fontSize: 14,
+      color: colors.TEXT_SECONDARY_STRONG,
+      fontFamily: 'Pretendard-SemiBold',
+    },
+    feedPanelValue: {
+      fontSize: 14,
+      color: colors.TEXT,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedEffortRow: {
+      flexDirection: 'row',
+      gap: 3,
+    },
+    feedEffortTap: {
+      flex: 1,
+      height: 44,
+      justifyContent: 'center',
+    },
+    feedEffortBar: {
+      height: 26,
+      borderRadius: 5,
+      backgroundColor: isDark ? colors.BORDER : colors.DIVIDER,
+    },
+    feedEffortLabels: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+    },
+    feedEffortLabel: {
+      fontSize: 12,
+      color: colors.TEXT_SECONDARY,
+      fontFamily: 'Pretendard-Regular',
+    },
+    feedMemoInput: {
+      minHeight: 72,
+      padding: 12,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: cardBg,
+      color: colors.TEXT,
+      fontSize: 15,
+      textAlignVertical: 'top',
+      fontFamily: 'Pretendard-Regular',
+    },
+    feedMemoSave: {
+      height: 44,
+      paddingHorizontal: 18,
+      borderRadius: 12,
+      backgroundColor: colors.PRIMARY,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    feedMemoSaveText: {
+      fontSize: 15,
+      color: colors.ON_PRIMARY,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedActions: {
+      flexDirection: 'row',
+      marginTop: 12,
+      borderTopWidth: 1,
+      borderTopColor: colors.BORDER,
+    },
+    feedAction: {
+      flex: 1,
+      height: 44,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+    },
+    feedActionText: {
+      fontSize: 14,
+      color: colors.TEXT_SECONDARY_STRONG,
+      fontFamily: 'Pretendard-SemiBold',
+    },
+    feedActionTextOn: {
+      color: colors.TEXT,
+      fontFamily: 'Pretendard-Bold',
+    },
   });
 };
 
@@ -5619,251 +5946,6 @@ const createStyles = (colors) => StyleSheet.create({
     fontSize: 16,
     color: colors.TEXT_SECONDARY,
     lineHeight: 22,
-  },
-
-  // 헤더 스타일
-
-  // 정보 섹션 스타일
-  statsEntryButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginHorizontal: 16,
-    marginBottom: 16,
-    paddingVertical: 15,
-    borderRadius: 12,
-    backgroundColor: colors.PRIMARY,
-  },
-  statsEntryButtonText: {
-    fontSize: 16,
-    // 시안 배경 위 텍스트 — colors.BACKGROUND는 라이트모드에서 흰색이라 대비가 무너진다
-    color: '#000000',
-    fontFamily: 'Pretendard-SemiBold',
-    marginLeft: 8,
-    marginRight: 4,
-  },
-  runningFeedPlaceholderCard: {
-    backgroundColor: colors.CARD,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#2B2B2F',
-    paddingVertical: 28,
-    paddingHorizontal: 20,
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  runningFeedPlaceholderTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.TEXT,
-    marginTop: 12,
-    marginBottom: 8,
-  },
-  runningFeedPlaceholderText: {
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-    textAlign: 'center',
-    lineHeight: 20,
-  },
-  runningFeedRetryButton: {
-    marginTop: 14,
-    backgroundColor: colors.PRIMARY,
-    borderRadius: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-  },
-  runningFeedRetryButtonText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#000000',
-  },
-  runningFeedList: {
-    marginBottom: 16,
-    backgroundColor: colors.BACKGROUND,
-  },
-  runningFeedItemCard: {
-    backgroundColor: colors.BACKGROUND,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-  },
-  runningFeedItemDivider: {
-    borderBottomWidth: 3,
-    borderBottomColor: colors.DIVIDER,
-  },
-  runningFeedItemHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  runningFeedItemDate: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.TEXT,
-  },
-  runningFeedSourceBadge: {
-    marginTop: 6,
-    alignSelf: 'flex-start',
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    backgroundColor: colors.SURFACE,
-    borderWidth: 1,
-    borderColor: '#3A3A40',
-  },
-  runningFeedSourceBadgeRunOn: {
-    backgroundColor: colors.PRIMARY,
-    borderColor: colors.PRIMARY,
-  },
-  runningFeedSourceBadgeText: {
-    fontSize: 11,
-    color: colors.TEXT,
-    fontWeight: '600',
-  },
-  runningFeedSourceBadgeTextRunOn: {
-    color: '#000000',
-  },
-  runningFeedItemTime: {
-    fontSize: 13,
-    color: colors.TEXT_SECONDARY,
-  },
-  runningFeedStatRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  runningFeedMapWrapper: {
-    marginHorizontal: -14,  // 카드 paddingHorizontal(14) 상쇄 → 풀 너비
-    marginBottom: 12,
-    overflow: 'hidden',
-  },
-  runningFeedStatItem: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  runningFeedStatLabel: {
-    fontSize: 13,
-    color: colors.TEXT,
-    marginBottom: 4,
-  },
-  runningFeedStatValue: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: colors.TEXT,
-  },
-  runningFeedFooter: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    width: '100%',
-  },
-  runningFeedActionButtons: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    width: '100%',
-  },
-  runningFeedIconButton: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 2,
-    paddingHorizontal: 2,
-  },
-  runningFeedEffortContainer: {
-    marginTop: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#2F2F35',
-    backgroundColor: colors.CARD,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-  },
-  runningFeedEffortHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  runningFeedEffortTitle: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.TEXT,
-  },
-  runningFeedEffortValue: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  runningFeedEffortScaleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  runningFeedEffortTapArea: {
-    flex: 1,
-    paddingHorizontal: 1,
-  },
-  runningFeedEffortBar: {
-    height: 10,
-    borderRadius: 3,
-    borderWidth: 1,
-  },
-  runningFeedEffortBarInactive: {
-    backgroundColor: colors.SURFACE,
-    borderColor: '#34343C',
-  },
-  runningFeedEffortLabels: {
-    marginTop: 8,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  runningFeedEffortLabelText: {
-    fontSize: 11,
-    color: colors.TEXT_SECONDARY,
-  },
-  runningFeedMemoContainer: {
-    marginTop: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#2F2F35',
-    backgroundColor: colors.CARD,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-  },
-  runningFeedMemoInput: {
-    minHeight: 76,
-    maxHeight: 140,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#303038',
-    backgroundColor: colors.SURFACE,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    color: colors.TEXT,
-    fontSize: 13,
-    textAlignVertical: 'top',
-  },
-  runningFeedMemoFooter: {
-    marginTop: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  runningFeedMemoHint: {
-    fontSize: 11,
-    color: colors.TEXT_SECONDARY,
-  },
-  runningFeedMemoSaveButton: {
-    backgroundColor: colors.PRIMARY,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  runningFeedMemoSaveButtonText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#000000',
   },
 
 

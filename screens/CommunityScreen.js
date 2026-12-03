@@ -431,20 +431,19 @@ const createStyles = (colors, isDark) => {
       paddingBottom: 12,
       backgroundColor: colors.BACKGROUND,
     },
+    // 모임탭의 '같이 달리기 / 러닝 피드' 전환(ScheduleScreen의 modeToggle*)과 같은 모양
     tabs: {
       flexDirection: 'row',
       padding: 4,
-      borderRadius: 22,
-      borderWidth: 1,
-      borderColor: colors.BORDER,
-      backgroundColor: cardBg,
+      borderRadius: 12,
+      backgroundColor: colors.SURFACE,
     },
     tabPill: {
       position: 'absolute',
       top: 4,
       bottom: 4,
       left: 4,
-      borderRadius: 18,
+      borderRadius: 10,
       backgroundColor: colors.PRIMARY,
     },
     tab: {
@@ -453,15 +452,16 @@ const createStyles = (colors, isDark) => {
       alignItems: 'center',
       justifyContent: 'center',
       gap: 5,
-      paddingVertical: 9,
+      borderRadius: 10,
+      paddingVertical: 10,
     },
     tabText: {
-      fontSize: 15,
-      fontFamily: 'Pretendard-SemiBold',
+      fontSize: 14,
+      fontWeight: '600',
       color: colors.TEXT_SECONDARY,
     },
     tabTextOn: {
-      color: colors.ON_PRIMARY,
+      color: '#000000',
     },
     tabBadge: {
       minWidth: 18,

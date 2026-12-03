@@ -321,3 +321,55 @@ describe('표시 포맷', () => {
     expect(isCurrentPeriod(PERIOD_WEEK, lastWeek)).toBe(false);
   });
 });
+
+describe('러닝 통계 화면 보조 계산', () => {
+  const {
+    getLatestActiveBucketIndex,
+    getDistanceDelta,
+    getHeatLevel,
+    getCalendarLeadingBlanks,
+    getTopBuckets,
+    getElapsedMonths,
+  } = require('../utils/runningStats');
+
+  test('기록이 있는 가장 최근 구간', () => {
+    expect(getLatestActiveBucketIndex([{ runCount: 1 }, { runCount: 0 }, { runCount: 2 }, { runCount: 0 }])).toBe(2);
+    expect(getLatestActiveBucketIndex([{ runCount: 0 }])).toBeNull();
+    expect(getLatestActiveBucketIndex(undefined)).toBeNull();
+  });
+
+  test('직전 기간과의 차이', () => {
+    expect(getDistanceDelta(15250, 12050)).toEqual({ direction: 'up', meters: 3200 });
+    expect(getDistanceDelta(5000, 7100)).toEqual({ direction: 'down', meters: 2100 });
+    expect(getDistanceDelta(5000, 5000)).toEqual({ direction: 'same', meters: 0 });
+    // 직전 기간에 기록이 없으면 비교하지 않는다
+    expect(getDistanceDelta(5000, 0)).toBeNull();
+  });
+
+  test('달력 색 단계', () => {
+    expect(getHeatLevel(0, 10000)).toBe(0);
+    expect(getHeatLevel(4000, 10000)).toBe(1);
+    expect(getHeatLevel(6000, 10000)).toBe(2);
+    expect(getHeatLevel(10000, 10000)).toBe(3);
+    expect(getHeatLevel(5000, 0)).toBe(0);
+  });
+
+  test('달력 앞 빈칸 (월요일 시작)', () => {
+    // 2026-11-01은 일요일 → 앞에 6칸
+    expect(getCalendarLeadingBlanks(new Date(2026, 10, 1))).toBe(6);
+    // 2026-06-01은 월요일 → 0칸
+    expect(getCalendarLeadingBlanks(new Date(2026, 5, 1))).toBe(0);
+  });
+
+  test('많이 달린 구간과 평균용 개월 수', () => {
+    const buckets = [
+      { key: 'a', runCount: 2, distanceMeters: 5000 },
+      { key: 'b', runCount: 0, distanceMeters: 0 },
+      { key: 'c', runCount: 3, distanceMeters: 9000 },
+      { key: 'd', runCount: 1, distanceMeters: 7000 },
+    ];
+    expect(getTopBuckets(buckets, 2).map((bucket) => bucket.key)).toEqual(['c', 'd']);
+    expect(getElapsedMonths(new Date(2026, 0, 1), new Date(2026, 10, 30))).toBe(11);
+    expect(getElapsedMonths(new Date(2025, 0, 1), new Date(2026, 10, 30))).toBe(12);
+  });
+});
