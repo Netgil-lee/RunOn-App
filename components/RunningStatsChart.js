@@ -38,8 +38,10 @@ const getLabelKind = (period, index, bucketCount) => {
  * @param {object} stats - buildPeriodStats 결과
  * @param {number|null} selectedIndex - 선택된 구간 인덱스
  * @param {function} onSelectBucket - 구간 선택 콜백
+ * @param {boolean} showValues - 막대 위에 거리(km) 숫자를 적는다 (구간이 적은 주 보기용)
+ * @param {boolean} showSelection - 그래프 아래에 선택 구간 요약을 보여 준다 (화면이 따로 그리면 false)
  */
-const RunningStatsChart = ({ stats, selectedIndex, onSelectBucket }) => {
+const RunningStatsChart = ({ stats, selectedIndex, onSelectBucket, showValues = false, showSelection = true }) => {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -51,6 +53,12 @@ const RunningStatsChart = ({ stats, selectedIndex, onSelectBucket }) => {
   // 기록이 없으면 빈 축만 그린다 (막대 없이 바닥선만)
   const hasData = maxDistanceMeters > 0;
   const barWidthRatio = getBarWidthRatio(bucketCount);
+  const getBarHeight = (bucket) => {
+    if (!(bucket.distanceMeters > 0)) return 0;
+    const ratio = hasData ? bucket.distanceMeters / maxDistanceMeters : 0;
+    // 막대 위 숫자가 들어갈 자리(20)를 남긴다
+    return Math.max(BAR_MIN_HEIGHT, ratio * (CHART_HEIGHT - (showValues ? 28 : 8)));
+  };
 
   return (
     <View style={styles.container}>
@@ -70,10 +78,7 @@ const RunningStatsChart = ({ stats, selectedIndex, onSelectBucket }) => {
             const barWidthPercent = slotWidthPercent * barWidthRatio;
             const xPercent = slotWidthPercent * index + (slotWidthPercent - barWidthPercent) / 2;
 
-            const ratio = hasData ? bucket.distanceMeters / maxDistanceMeters : 0;
-            const barHeight = bucket.distanceMeters > 0
-              ? Math.max(BAR_MIN_HEIGHT, ratio * (CHART_HEIGHT - 8))
-              : 0;
+            const barHeight = getBarHeight(bucket);
             const isSelected = selectedIndex === index;
 
             if (barHeight === 0) {
@@ -114,7 +119,20 @@ const RunningStatsChart = ({ stats, selectedIndex, onSelectBucket }) => {
               style={styles.touchSlot}
               activeOpacity={0.7}
               onPress={() => onSelectBucket?.(selectedIndex === index ? null : index)}
-            />
+            >
+              {showValues && bucket.distanceMeters > 0 && (
+                <Text
+                  style={[
+                    styles.valueText,
+                    { marginBottom: getBarHeight(bucket) + 5 },
+                    selectedIndex === index && styles.valueTextSelected,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {formatKm(bucket.distanceMeters)}
+                </Text>
+              )}
+            </TouchableOpacity>
           ))}
         </View>
       </View>
@@ -142,7 +160,7 @@ const RunningStatsChart = ({ stats, selectedIndex, onSelectBucket }) => {
         })}
       </View>
 
-      {selectedIndex !== null && buckets[selectedIndex] && (
+      {showSelection && selectedIndex !== null && buckets[selectedIndex] && (
         <View style={styles.selectionCard}>
           <Text style={styles.selectionTitle}>
             {period === PERIOD_MONTH
@@ -174,6 +192,20 @@ const createStyles = (colors) => StyleSheet.create({
   },
   touchSlot: {
     flex: 1,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  valueText: {
+    width: 44,
+    textAlign: 'center',
+    fontSize: 11,
+    includeFontPadding: false,
+    color: colors.TEXT_SECONDARY_STRONG,
+    fontFamily: 'Pretendard-SemiBold',
+  },
+  valueTextSelected: {
+    color: colors.TEXT,
+    fontFamily: 'Pretendard-Bold',
   },
   labelRow: {
     flexDirection: 'row',
@@ -196,7 +228,7 @@ const createStyles = (colors) => StyleSheet.create({
     lineHeight: 13,
   },
   labelTextSelected: {
-    color: colors.PRIMARY,
+    color: colors.TEXT,
     fontFamily: 'Pretendard-SemiBold',
   },
   labelDot: {

@@ -6,7 +6,6 @@ import {
   StyleSheet,
   ScrollView,
   Alert,
-  Switch,
   Image,
   Animated,
   Dimensions,
@@ -25,38 +24,12 @@ import { getAppleFitnessService } from '../services/getAppleFitnessService';
 import healthConnectService from '../services/healthConnectService';
 import TermsPrivacyModal from '../components/TermsPrivacyModal';
 import { useTheme } from '../contexts/ThemeContext';
-import ThemeToggle from '../components/ThemeToggle';
+import ShortcutIcon from '../components/home/ShortcutIcon';
+import * as Application from 'expo-application';
 import SlideToggle from '../components/SlideToggle';
 
 // 플랫폼별 건강데이터 서비스 (iOS: HealthKit, Android: Google Health Connect)
 const HEALTH_SERVICE_LABEL = Platform.OS === 'android' ? 'Google Health Connect' : 'HealthKit';
-
-// 모듈 레벨 컴포넌트 — 부모 리렌더 시 리마운트되지 않아야 토글 슬라이드 애니메이션이 유지됨
-const SettingItem = ({ icon, title, subtitle, onPress, showArrow = true, children, customIcon }) => {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  return (
-    <TouchableOpacity
-      style={styles.settingItem}
-      onPress={onPress}
-      activeOpacity={0.7}
-    >
-      <View style={styles.settingItemLeft}>
-        <View style={styles.iconContainer}>
-          {customIcon ? customIcon : <Ionicons name={icon} size={20} color="#97DCDE" />}
-        </View>
-        <View style={styles.settingTextContainer}>
-          <Text style={styles.settingTitle}>{title}</Text>
-          {subtitle && <Text style={styles.settingSubtitle}>{subtitle}</Text>}
-        </View>
-      </View>
-      <View style={styles.settingItemRight}>
-        {children}
-        {showArrow && <Ionicons name="chevron-forward" size={16} color={colors.TEXT_SECONDARY} />}
-      </View>
-    </TouchableOpacity>
-  );
-};
 
 const SettingsScreen = ({ navigation }) => {
   const { colors, isDark, toggleTheme } = useTheme();
@@ -435,11 +408,49 @@ const SettingsScreen = ({ navigation }) => {
     );
   };
 
-  const SectionTitle = ({ title }) => (
-    <View style={styles.sectionTitle}>
-      <Text style={styles.sectionTitleText}>{title}</Text>
+  // 한 줄: 제목(+짧은 설명) · 오른쪽 값/스위치/화살표 (스펙: design/settings-feed-redesign/README.md)
+  const renderRow = ({ title, note, value, valueColor, onPress, danger, right, showArrow }, index) => {
+    const content = (
+      <>
+        <Text style={[styles.rowTitle, danger && styles.rowTitleDanger]} numberOfLines={1}>
+          {title}
+          {note ? <Text style={styles.rowNote}> · {note}</Text> : null}
+        </Text>
+        {value ? <Text style={[styles.rowValue, valueColor && { color: valueColor }]}>{value}</Text> : null}
+        {right}
+        {showArrow && <Ionicons name="chevron-forward" size={18} color={colors.TEXT_SECONDARY} />}
+      </>
+    );
+    const rowStyle = [styles.row, index > 0 && styles.rowDivider];
+
+    return onPress ? (
+      <TouchableOpacity key={title} style={rowStyle} onPress={onPress} activeOpacity={0.7} accessibilityRole="button">
+        {content}
+      </TouchableOpacity>
+    ) : (
+      <View key={title} style={rowStyle}>{content}</View>
+    );
+  };
+
+  const renderGroup = (title, rows) => (
+    <View>
+      <Text style={styles.groupTitle}>{title}</Text>
+      <View style={styles.group}>{rows.map(renderRow)}</View>
     </View>
   );
+
+  const notificationRow = (key, title, note) => ({
+    title,
+    note,
+    onPress: () => toggleSetting('notifications', key),
+    right: (
+      // Android는 기존의 슬라이드 스위치를 그대로 쓴다
+      <SlideToggle
+        value={!!settings.notifications[key]}
+        onValueChange={() => toggleSetting('notifications', key)}
+      />
+    ),
+  });
 
   const openModal = (type) => {
     setModalType(type);
@@ -454,230 +465,109 @@ const SettingsScreen = ({ navigation }) => {
     <View style={{ flex: 1 }}>
     <View ref={screenRef} collapsable={false} style={styles.container}>
       {/* 헤더 */}
-      <SafeAreaView style={styles.header} edges={['top']}>
+      <SafeAreaView edges={['top']}>
         <View style={styles.headerContent}>
-          <TouchableOpacity 
-            style={styles.backButton} 
+          <TouchableOpacity
+            style={styles.backButton}
             onPress={() => navigation.goBack()}
+            accessibilityRole="button"
+            accessibilityLabel="뒤로"
           >
-            <Ionicons name="arrow-back" size={24} color={colors.TEXT} />
+            <Ionicons name="chevron-back" size={24} color={colors.TEXT} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>설정</Text>
           <View style={styles.headerSpacer} />
         </View>
       </SafeAreaView>
 
-      {/* 스크롤 가능한 컨텐츠 */}
-      <ScrollView 
-        style={styles.scrollView} 
+      <ScrollView
+        style={styles.scrollView}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
+        {/* 러논 멤버스 */}
+        <TouchableOpacity
+          style={styles.membersCard}
+          onPress={() => navigation.navigate('Premium')}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+        >
+          <ShortcutIcon name="members" size={48} />
+          <View style={styles.membersBody}>
+            <Text style={styles.membersTitle}>러논 멤버스</Text>
+            <Text style={styles.membersText}>구독하고 다양한 혜택을 누려보세요</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.TEXT_SECONDARY} />
+        </TouchableOpacity>
 
+        {renderGroup('알림', [
+          notificationRow('meetingReminder', '모임'),
+          notificationRow('chatNotification', '채팅'),
+          notificationRow('newMember', '커뮤니티', '좋아요·댓글'),
+          notificationRow('weatherAlert', '날씨'),
+          notificationRow('safetyAlert', '안전', '한강 주변'),
+          notificationRow('newsNotification', '소식', '새 기능·이벤트'),
+        ])}
 
-        {/* 알림 설정 */}
-        <SectionTitle title="알림 설정" />
-        <View style={styles.section}>
-          <SettingItem
-            icon="megaphone-outline"
-            title="소식 알림"
-            subtitle="새로운 기능, 이벤트 등 소식 알림을 받습니다."
-            onPress={() => toggleSetting('notifications', 'newsNotification')}
-            showArrow={false}
-          >
-            <SlideToggle 
-              value={settings.notifications.newsNotification}
-              onValueChange={() => toggleSetting('notifications', 'newsNotification')}
-            />
-          </SettingItem>
-          <SettingItem
-            icon="notifications-outline"
-            title="모임 알림"
-            subtitle="러닝 모임 관련 알림을 받습니다"
-            onPress={() => toggleSetting('notifications', 'meetingReminder')}
-            showArrow={false}
-          >
-            <SlideToggle 
-              value={settings.notifications.meetingReminder}
-              onValueChange={() => toggleSetting('notifications', 'meetingReminder')}
-            />
-          </SettingItem>
-          <SettingItem
-            icon="people-outline"
-            title="커뮤니티 알림"
-            subtitle="작성한 글의 좋아요와 댓글 알림을 받습니다."
-            onPress={() => toggleSetting('notifications', 'newMember')}
-            showArrow={false}
-          >
-            <SlideToggle 
-              value={settings.notifications.newMember}
-              onValueChange={() => toggleSetting('notifications', 'newMember')}
-            />
-          </SettingItem>
-          <SettingItem
-            icon="chatbubbles-outline"
-            title="채팅 알림"
-            subtitle="채팅 메시지 알림을 휴대전화에서 받습니다."
-            onPress={() => toggleSetting('notifications', 'chatNotification')}
-            showArrow={false}
-          >
-            <SlideToggle 
-              value={settings.notifications.chatNotification}
-              onValueChange={() => toggleSetting('notifications', 'chatNotification')}
-            />
-          </SettingItem>
-          <SettingItem
-            icon="cloud-outline"
-            title="날씨 알림"
-            subtitle="러닝에 영향을 주는 날씨 변화 알림을 받습니다."
-            onPress={() => toggleSetting('notifications', 'weatherAlert')}
-            showArrow={false}
-          >
-            <SlideToggle 
-              value={settings.notifications.weatherAlert}
-              onValueChange={() => toggleSetting('notifications', 'weatherAlert')}
-            />
-          </SettingItem>
-          <SettingItem
-            icon="shield-checkmark-outline"
-            title="안전 알림"
-            subtitle="한강 주변 안전 관련 알림을 받습니다."
-            onPress={() => toggleSetting('notifications', 'safetyAlert')}
-            showArrow={false}
-          >
-            <SlideToggle 
-              value={settings.notifications.safetyAlert}
-              onValueChange={() => toggleSetting('notifications', 'safetyAlert')}
-            />
-          </SettingItem>
-        </View>
-
-
-
-        {/* 앱 */}
-        <SectionTitle title="앱" />
-        <View style={styles.section}>
-          <SettingItem
-            icon={isDark ? 'moon-outline' : 'sunny-outline'}
-            title="화면 모드"
-            subtitle={isDark ? '다크 모드' : '라이트 모드'}
-            showArrow={false}
-            onPress={handleThemeToggle}
-          >
-            <ThemeToggle onToggle={handleThemeToggle} />
-          </SettingItem>
-          <SettingItem
-            icon="heart-outline"
-            title="건강데이터 접근"
-            subtitle={
-              healthKitStatus.isChecking
-                ? "상태 확인 중..."
-                : healthKitStatus.hasPermissions
-                  ? `${HEALTH_SERVICE_LABEL} 권한 허용됨`
-                  : "러닝 데이터 동기화 및 권한 관리"
-            }
-            onPress={handleHealthKitAccess}
-          />
-          <SettingItem
-            icon="ban-outline"
-            title="블랙리스트"
-            subtitle={`차단된 사용자 ${blacklist.length}명 (최대 3명)`}
-            onPress={handleBlacklistManagement}
-            customIcon={
-              <View style={styles.blacklistBadgeContainer}>
-                <View style={styles.blacklistBadgeGlow}>
-                  <Image 
-                    source={require('../assets/images/Union.png')} 
-                    style={styles.blacklistBadgeImage}
-                  />
-                </View>
-                <View style={styles.blacklistIconOverlay}>
-                  <Ionicons name="ban-outline" size={16} color="#FFFFFF" />
-                </View>
+        {renderGroup('화면·연동', [
+          {
+            title: '화면 모드',
+            right: (
+              <View style={styles.modeSeg} accessibilityRole="radiogroup">
+                {[{ dark: true, label: '다크' }, { dark: false, label: '라이트' }].map((option) => {
+                  const selected = isDark === option.dark;
+                  return (
+                    <TouchableOpacity
+                      key={option.label}
+                      style={[styles.modeSegItem, selected && styles.modeSegItemOn]}
+                      onPress={() => {
+                        if (!selected) handleThemeToggle();
+                      }}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                    >
+                      <Text style={[styles.modeSegText, selected && styles.modeSegTextOn]}>{option.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
-            }
-          />
-          <SettingItem
-            icon="help-circle-outline"
-            title="앱 사용 가이드"
-            subtitle="자주 묻는 질문과 사용법 안내"
-            onPress={() => navigation.navigate('AppGuide')}
-          />
-          <SettingItem
-            icon="call-outline"
-            title="고객지원"
-            subtitle="1:1 문의 및 상담 서비스"
-            onPress={() => Alert.alert('고객지원', '고객지원 기능이 곧 추가됩니다.')}
-          />
-          <SettingItem
-            icon="document-text-outline"
-            title="이용약관"
-            subtitle="러논 서비스 이용약관"
-            onPress={() => openModal('terms')}
-          />
-          <SettingItem
-            icon="shield-outline"
-            title="개인정보 처리방침"
-            subtitle="개인정보 수집 및 이용에 대한 안내"
-            onPress={() => openModal('privacy')}
-          />
-          <SettingItem
-            icon="shield-checkmark-outline"
-            title="아동 안전 정책"
-            subtitle="아동 보호 및 안전에 관한 정책"
-            onPress={() => openModal('child-safety')}
-          />
+            ),
+          },
+          {
+            title: Platform.OS === 'android' ? 'Health Connect' : 'Apple 건강',
+            value: healthKitStatus.isChecking ? '확인 중' : healthKitStatus.hasPermissions ? '연결됨' : '연결 안 됨',
+            valueColor: !healthKitStatus.isChecking && healthKitStatus.hasPermissions ? colors.SUCCESS : undefined,
+            onPress: handleHealthKitAccess,
+            showArrow: true,
+          },
+          {
+            title: '차단한 사용자',
+            value: `${blacklist.length} / 3명`,
+            onPress: handleBlacklistManagement,
+            showArrow: true,
+          },
+        ])}
 
-          <SettingItem
-            icon="information-circle-outline"
-            title="버전 정보"
-            subtitle="RunOn v1.0.3"
-            onPress={() => Alert.alert('버전 정보', 'RunOn v1.0.0\n최신 버전입니다.')}
-          />
-        </View>
+        {renderGroup('도움말', [
+          { title: '앱 사용 가이드', onPress: () => navigation.navigate('AppGuide'), showArrow: true },
+          {
+            title: '고객지원',
+            onPress: () => Alert.alert('고객지원', '고객지원 기능이 곧 추가됩니다.'),
+            showArrow: true,
+          },
+        ])}
 
-        {/* 계정 */}
-        <SectionTitle title="계정" />
-        <View style={styles.section}>
-          <SettingItem
-            icon="diamond-outline"
-            title="러논 멤버스"
-            subtitle="구독하고 다양한 혜택을 누려보세요"
-            onPress={() => navigation.navigate('Premium')}
-            customIcon={
-              <View style={styles.premiumBadgeContainer}>
-                <View style={styles.premiumBadgeGlow}>
-                  <Image 
-                    source={require('../assets/images/Union.png')} 
-                    style={styles.premiumBadgeImage}
-                  />
-                </View>
-                <View style={styles.premiumIconOverlay}>
-                  <Ionicons name="diamond-outline" size={16} color="#FFFFFF" />
-                </View>
-              </View>
-            }
-          />
-          <SettingItem
-            icon="log-out-outline"
-            title="로그아웃"
-            subtitle="현재 계정에서 로그아웃합니다"
-            onPress={handleLogout}
-            showArrow={false}
-          />
-          <SettingItem
-            icon="trash-outline"
-            title="계정 삭제"
-            subtitle="계정을 영구적으로 삭제합니다"
-            onPress={handleDeleteAccount}
-            showArrow={false}
-          >
-            <Text style={styles.deleteText}>삭제</Text>
-          </SettingItem>
-        </View>
+        {renderGroup('약관 및 정책', [
+          { title: '이용약관', onPress: () => openModal('terms'), showArrow: true },
+          { title: '개인정보 처리방침', onPress: () => openModal('privacy'), showArrow: true },
+          { title: '아동 안전 정책', onPress: () => openModal('child-safety'), showArrow: true },
+          { title: '버전', value: Application.nativeApplicationVersion },
+        ])}
 
-        {/* 하단 여백 */}
-        <View style={styles.bottomSpacing} />
+        {renderGroup('계정', [
+          { title: '로그아웃', onPress: handleLogout },
+          { title: '계정 삭제', onPress: handleDeleteAccount, danger: true },
+        ])}
       </ScrollView>
       
       {/* 모달 */}
@@ -706,15 +596,11 @@ const createStyles = (colors) => StyleSheet.create({
     flex: 1,
     backgroundColor: colors.BACKGROUND,
   },
-  header: {
-    backgroundColor: colors.SURFACE,
-  },
   headerContent: {
-    height: 56,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    paddingHorizontal: 8,
+    paddingTop: 8,
   },
   backButton: {
     width: 44,
@@ -723,10 +609,11 @@ const createStyles = (colors) => StyleSheet.create({
     justifyContent: 'center',
   },
   headerTitle: {
-    fontSize: 22,
-    fontWeight: '600',
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 17,
     color: colors.TEXT,
-    fontFamily: 'Pretendard-SemiBold',
+    fontFamily: 'Pretendard-Bold',
   },
   headerSpacer: {
     width: 44,
@@ -735,135 +622,105 @@ const createStyles = (colors) => StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: 5,
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    paddingBottom: 48,
+    gap: 22,
   },
-  sectionTitle: {
-    paddingHorizontal: 16,
-    paddingVertical: 20,
+  // 러논 멤버스 (프리미엄 핑크)
+  membersCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.PINK,
+    backgroundColor: colors.SURFACE,
   },
-  sectionTitleText: {
+  membersBody: {
+    flex: 1,
+  },
+  membersTitle: {
     fontSize: 16,
-    fontWeight: '600',
+    color: colors.TEXT,
+    fontFamily: 'Pretendard-Bold',
+  },
+  membersText: {
+    marginTop: 2,
+    fontSize: 13,
     color: colors.TEXT_SECONDARY,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    fontFamily: 'Pretendard-Regular',
+  },
+  // 묶음
+  groupTitle: {
+    marginLeft: 4,
+    marginBottom: 8,
+    fontSize: 13,
+    color: colors.TEXT_SECONDARY,
     fontFamily: 'Pretendard-SemiBold',
   },
-  section: {
-    backgroundColor: colors.CARD,
-    marginBottom: 16,
-    borderRadius: 12,
+  group: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    backgroundColor: colors.SURFACE,
     overflow: 'hidden',
   },
-  settingItem: {
+  row: {
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 12,
     paddingHorizontal: 16,
-    paddingVertical: 16,
-    backgroundColor: colors.CARD,
   },
-  settingItemLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  rowDivider: {
+    borderTopWidth: 1,
+    borderTopColor: colors.BORDER,
+  },
+  rowTitle: {
     flex: 1,
-  },
-  iconContainer: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  premiumIconContainer: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255, 234, 0, 0.1)',
-    borderRadius: 20,
-  },
-  // 프리미엄 배지 스타일 (PremiumScreen과 동일)
-  premiumBadgeContainer: {
-    width: 60,
-    height: 24,
-    backgroundColor: 'transparent',
-    // 글로우 효과 - 핑크 색상
-    shadowColor: '#FF0073',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 1,
-    shadowRadius: 12,
-  },
-  premiumBadgeGlow: {
-    backgroundColor: 'transparent',
-  },
-  premiumBadgeImage: {
-    width: 60,
-    height: 24,
-    resizeMode: 'contain',
-  },
-  premiumIconOverlay: {
-    position: 'absolute',
-    top: '50%',
-    left: '50%',
-    transform: [{ translateX: -8 }, { translateY: -8 }],
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  // 블랙리스트 배지 스타일 (프리미엄 배지와 동일)
-  blacklistBadgeContainer: {
-    width: 60,
-    height: 24,
-    backgroundColor: 'transparent',
-    // 글로우 효과 - 핑크 색상
-    shadowColor: '#FF0073',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 1,
-    shadowRadius: 12,
-  },
-  blacklistBadgeGlow: {
-    backgroundColor: 'transparent',
-  },
-  blacklistBadgeImage: {
-    width: 60,
-    height: 24,
-    resizeMode: 'contain',
-  },
-  blacklistIconOverlay: {
-    position: 'absolute',
-    top: '50%',
-    left: '50%',
-    transform: [{ translateX: -8 }, { translateY: -8 }],
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  settingTextContainer: {
-    flex: 1,
-  },
-  settingTitle: {
     fontSize: 16,
-    fontWeight: '500',
     color: colors.TEXT,
-    marginBottom: 2,
-    fontFamily: 'Pretendard-Medium',
+    fontFamily: 'Pretendard-Regular',
   },
-  settingSubtitle: {
+  rowTitleDanger: {
+    color: colors.ERROR,
+  },
+  rowNote: {
+    fontSize: 14,
+    color: colors.TEXT_SECONDARY,
+  },
+  rowValue: {
     fontSize: 14,
     color: colors.TEXT_SECONDARY,
     fontFamily: 'Pretendard-Regular',
   },
-  settingItemRight: {
+  // 화면 모드 두 칸 선택
+  modeSeg: {
     flexDirection: 'row',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+    overflow: 'hidden',
+  },
+  modeSegItem: {
+    minHeight: 36,
+    paddingHorizontal: 14,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  deleteText: {
-    color: colors.ERROR,
-    fontSize: 16,
-    fontWeight: '500',
-    fontFamily: 'Pretendard-Medium',
+  modeSegItemOn: {
+    backgroundColor: colors.PRIMARY + '33',
   },
-  bottomSpacing: {
-    height: 100,
+  modeSegText: {
+    fontSize: 14,
+    color: colors.TEXT_SECONDARY,
+    fontFamily: 'Pretendard-Regular',
+  },
+  modeSegTextOn: {
+    color: colors.TEXT,
+    fontFamily: 'Pretendard-Bold',
   },
 });
 

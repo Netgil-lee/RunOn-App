@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, Modal, ActivityIndicator, AppState, Linking, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, Modal, ActivityIndicator, AppState, Linking, Platform, Animated, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import * as Location from 'expo-location';
@@ -8,7 +8,10 @@ import runOnRunningService from '../services/runOnRunningService';
 import runningStatsService from '../services/runningStatsService';
 import backgroundLocationService from '../services/backgroundLocationService';
 import runningTrackingSessionService from '../services/runningTrackingSessionService';
-import RouteMap from '../components/RouteMap';
+import RunSummary from '../components/RunSummary';
+import useHomeSummary from '../hooks/useHomeSummary';
+import { useAuth } from '../contexts/AuthContext';
+import { splitDistance, paceDisplay, formatDurationShort, weekProgress } from '../utils/runDisplay';
 import { getAppleFitnessService } from '../services/getAppleFitnessService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../contexts/ThemeContext';
@@ -49,6 +52,8 @@ const formatPace = (distanceMeters, durationSeconds) => {
   return `${min}:${String(sec).padStart(2, '0')}/km`;
 };
 
+const HOLD_TO_END_MS = 900;
+
 const formatPaceFromMps = (speedMps) => {
   if (!Number.isFinite(speedMps) || speedMps <= 0.3) return '--:--/km';
   const paceSeconds = 1000 / speedMps;
@@ -84,9 +89,13 @@ const toMapCoords = (coords = []) => (
 const GPS_READY_BEEP_URI_1S = 'data:audio/wav;base64,UklGRmQfAABXQVZFZm10IBAAAAABAAEAoA8AAEAfAAACABAAZGF0YUAfAAAAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00w==';
 
 const RunningTrackerScreen = ({ navigation }) => {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
+  const { weekDistanceMeters, weeklyGoalKm } = useHomeSummary(user);
+  const [showHoldHint, setShowHoldHint] = useState(false);
+  const holdAnim = useRef(new Animated.Value(0)).current;
   const [hasStartedRun, setHasStartedRun] = useState(false);
   const [isStartingRun, setIsStartingRun] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -692,17 +701,6 @@ const RunningTrackerScreen = ({ navigation }) => {
     }
   };
 
-  const handleExitBeforeStart = () => {
-    Alert.alert(
-      '러닝을 종료할까요?',
-      '아직 러닝을 시작하지 않았습니다. 측정 화면을 종료합니다.',
-      [
-        { text: '취소', style: 'cancel' },
-        { text: '종료', style: 'destructive', onPress: () => navigation.goBack() },
-      ]
-    );
-  };
-
   const handlePauseResume = () => {
     if (isGpsPreparing || !hasStartedRun) return;
     setIsPaused((prev) => {
@@ -806,6 +804,7 @@ const RunningTrackerScreen = ({ navigation }) => {
         distance: formatDistance(finalDistanceMeters),
         pace,
         duration: formatDuration(duration),
+        durationText: formatDurationShort(duration),
       },
     };
   };
@@ -834,14 +833,7 @@ const RunningTrackerScreen = ({ navigation }) => {
         distanceMeters: finalDistanceMeters,
         durationSeconds: duration,
         pace,
-        duration: (() => {
-          const hours = Math.floor(duration / 3600);
-          const minutes = Math.floor((duration % 3600) / 60);
-          const seconds = duration % 60;
-          if (hours > 0) return `${hours}h ${minutes}m`;
-          if (minutes > 0) return `${minutes}m ${seconds}s`;
-          return `${seconds}s`;
-        })(),
+        duration: formatDurationShort(duration),
         calories,
         routeCoordinates: finalRouteCoordinates,
       });
@@ -877,9 +869,18 @@ const RunningTrackerScreen = ({ navigation }) => {
   };
 
   const handleDiscardRunRecord = () => {
-    setShowFinishConfirmModal(false);
-    setPendingFinishData(null);
-    navigation.goBack();
+    Alert.alert('기록을 삭제할까요?', '저장하지 않은 러닝 기록은 되돌릴 수 없어요.', [
+      { text: '취소', style: 'cancel' },
+      {
+        text: '삭제',
+        style: 'destructive',
+        onPress: () => {
+          setShowFinishConfirmModal(false);
+          setPendingFinishData(null);
+          navigation.goBack();
+        },
+      },
+    ]);
   };
 
   const handleEnd = async () => {
@@ -910,7 +911,24 @@ const RunningTrackerScreen = ({ navigation }) => {
     return () => clearInterval(timer);
   }, [hasStartedRun]);
 
-  const finishMapCoordinates = toMapCoords(pendingFinishData?.finalRouteCoordinates || []);
+  // 종료 버튼: 누르고 있는 동안 채워지고, 다 차면 종료. 중간에 떼면 되돌린다
+  const handleHoldStart = () => {
+    setShowHoldHint(false);
+    Animated.timing(holdAnim, { toValue: 1, duration: HOLD_TO_END_MS, useNativeDriver: false })
+      .start(({ finished }) => { if (finished) handleEnd(); });
+  };
+  const handleHoldCancel = () => {
+    if (endedRef.current) return;
+    holdAnim.stopAnimation();
+    holdAnim.setValue(0);
+    setShowHoldHint(true);
+  };
+
+  const statusLabel = !hasStartedRun
+    ? (isGpsPreparing ? '위치 확인 중' : '위치를 잡았어요')
+    : (isPaused ? '일시정지됨' : '측정 중');
+  const heroDistance = splitDistance(distanceMeters);
+  const week = weekProgress({ weekMeters: weekDistanceMeters, goalKm: weeklyGoalKm });
 
   return (
     <View style={styles.container}>
@@ -993,7 +1011,7 @@ const RunningTrackerScreen = ({ navigation }) => {
       {/* 백그라운드 위치 권한 미허용 경고 */}
       {!bgPermissionGranted && hasStartedRun && !isRunFinished && (
         <TouchableOpacity
-          style={styles.bgPermissionWarning}
+          style={[styles.bgPermissionWarning, { top: insets.top + 60 }]}
           onPress={() => Linking.openSettings()}
           activeOpacity={0.8}
         >
@@ -1004,74 +1022,129 @@ const RunningTrackerScreen = ({ navigation }) => {
         </TouchableOpacity>
       )}
 
-      <View style={[styles.bottomModal, { bottom: 24 + Math.max(insets.bottom, 0) }]}>
-        <View style={styles.metricRow}>
-          <View style={styles.metricItem}>
-            <Text style={styles.metricLabel}>시간</Text>
-            <Text style={styles.metricValue}>{formatDuration(elapsedSeconds)}</Text>
-          </View>
-          <View style={styles.metricItem}>
-            <Text style={styles.metricLabel}>거리</Text>
-            <Text style={styles.metricValue}>{formatDistance(distanceMeters)}</Text>
-          </View>
-          <View style={styles.metricItem}>
-            <Text style={styles.metricLabel}>현재 페이스</Text>
-            <Text style={styles.metricValue}>{currentPaceText}</Text>
-          </View>
-          <View style={styles.metricItem}>
-            <Text style={styles.metricLabel}>평균 페이스</Text>
-            <Text style={styles.metricValue}>{averagePaceText}</Text>
-          </View>
+      <View style={[styles.topBar, { top: insets.top + 8 }]} pointerEvents="box-none">
+        {hasStartedRun ? (
+          <View style={styles.closeSpacer} />
+        ) : (
+          <TouchableOpacity
+            style={styles.closeButton}
+            onPress={() => navigation.goBack()}
+            disabled={isStartingRun}
+            accessibilityRole="button"
+            accessibilityLabel="닫기"
+          >
+            <Ionicons name="close" size={22} color={colors.TEXT} />
+          </TouchableOpacity>
+        )}
+        <View style={[styles.statusChip, isPaused && styles.statusChipPaused]}>
+          {isPaused
+            ? <Ionicons name="pause" size={12} color={styles.statusTextPaused.color} />
+            : <View style={styles.statusDot} />}
+          <Text style={[styles.statusText, isPaused && styles.statusTextPaused]}>{statusLabel}</Text>
         </View>
-        <View style={styles.actionRow}>
-          {!hasStartedRun ? (
-            <>
-              <TouchableOpacity
-                style={[
-                  styles.startButton,
-                  (isGpsPreparing || isStartingRun) && styles.disabledActionButton,
-                ]}
-                onPress={handleStartRun}
-                disabled={isGpsPreparing || isStartingRun}
+        <View style={styles.closeSpacer} />
+      </View>
+
+      <View style={[styles.bottomModal, { bottom: 28 + Math.max(insets.bottom, 0) }]}>
+        {!hasStartedRun ? (
+          <>
+            <View style={styles.weekBlock}>
+              <View style={styles.weekRow}>
+                <Text style={styles.weekLabel}>이번 주 달린 거리</Text>
+                <Text style={styles.weekValue}>
+                  {week.totalKm.toFixed(1)}<Text style={styles.weekGoal}> / {weeklyGoalKm} km</Text>
+                </Text>
+              </View>
+              <View style={styles.track}>
+                <View style={[styles.trackFill, { width: `${week.ratio * 100}%` }]} />
+              </View>
+            </View>
+            <TouchableOpacity
+              style={[
+                styles.startButton,
+                (isGpsPreparing || isStartingRun) && styles.disabledActionButton,
+              ]}
+              onPress={handleStartRun}
+              disabled={isGpsPreparing || isStartingRun}
+            >
+              {isStartingRun ? (
+                <ActivityIndicator size="small" color={colors.ON_PRIMARY} />
+              ) : (
+                <>
+                  <Ionicons name="play" size={20} color={colors.ON_PRIMARY} />
+                  <Text style={styles.startButtonText}>러닝 시작</Text>
+                </>
+              )}
+            </TouchableOpacity>
+            <Text style={styles.hintText}>누르면 바로 측정을 시작해요</Text>
+          </>
+        ) : (
+          <>
+            <View style={styles.heroWrap} accessible accessibilityLabel={`거리 ${heroDistance.value}${heroDistance.unit}`}>
+              <Text style={styles.heroLabel}>거리</Text>
+              <View style={styles.heroRow}>
+                <Text style={[styles.heroValue, isPaused && styles.heroValuePaused]} numberOfLines={1} adjustsFontSizeToFit>
+                  {heroDistance.value}
+                </Text>
+                <Text style={styles.heroUnit}>{heroDistance.unit}</Text>
+              </View>
+            </View>
+            <View style={styles.metricRow}>
+              <View style={styles.metricItem}>
+                <Text style={[styles.metricValue, isPaused && styles.metricValuePaused]} numberOfLines={1} adjustsFontSizeToFit>
+                  {formatDuration(elapsedSeconds)}
+                </Text>
+                <Text style={styles.metricLabel}>{isPaused ? '시간 (멈춤)' : '시간'}</Text>
+              </View>
+              <View style={styles.metricItem}>
+                <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit>{paceDisplay(currentPaceText)}</Text>
+                <Text style={styles.metricLabel}>현재 페이스</Text>
+              </View>
+              <View style={styles.metricItem}>
+                <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit>{paceDisplay(averagePaceText)}</Text>
+                <Text style={styles.metricLabel}>평균 페이스</Text>
+              </View>
+            </View>
+            <View style={styles.actionRow}>
+              {/* 종료하면 이어 달릴 수 없어서 길게 눌러야 끝난다. VoiceOver는 활성화 동작으로 바로 종료 */}
+              <Pressable
+                style={[styles.holdButton, isRunFinished && styles.disabledActionButton]}
+                onPressIn={handleHoldStart}
+                onPressOut={handleHoldCancel}
+                disabled={isRunFinished}
+                accessibilityRole="button"
+                accessibilityLabel="러닝 종료"
+                accessibilityHint="1초 동안 누르고 있으면 러닝을 종료합니다"
+                accessibilityActions={[{ name: 'activate' }]}
+                onAccessibilityAction={handleEnd}
               >
-                {isStartingRun ? (
-                  <ActivityIndicator size="small" color="#000000" />
-                ) : (
-                  <>
-                    <Ionicons name="play" size={18} color="#000000" />
-                    <Text style={styles.startButtonText}>러닝 시작</Text>
-                  </>
-                )}
-              </TouchableOpacity>
+                <Animated.View
+                  style={[
+                    styles.holdFill,
+                    { width: holdAnim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) },
+                  ]}
+                />
+                <Ionicons name="stop" size={16} color={colors.TEXT} />
+                <Text style={styles.holdButtonText}>길게 눌러 종료</Text>
+              </Pressable>
               <TouchableOpacity
-                style={styles.endButton}
-                onPress={handleExitBeforeStart}
-              >
-                <Ionicons name="stop" size={18} color="#ffffff" />
-                <Text style={styles.endButtonText}>러닝 종료</Text>
-              </TouchableOpacity>
-            </>
-          ) : (
-            <>
-              <TouchableOpacity
-                style={[styles.pauseButton, isGpsPreparing && styles.disabledActionButton]}
+                style={[isPaused ? styles.resumeButton : styles.pauseButton, isRunFinished && styles.disabledActionButton]}
                 onPress={handlePauseResume}
-                disabled={isGpsPreparing}
+                disabled={isRunFinished}
               >
-                <Ionicons name={isPaused ? 'play' : 'pause'} size={18} color="#000000" />
-                <Text style={styles.pauseButtonText}>{isPaused ? '재개' : '일시정지'}</Text>
+                <Ionicons
+                  name={isPaused ? 'play' : 'pause'}
+                  size={20}
+                  color={isPaused ? colors.ON_PRIMARY : colors.BACKGROUND}
+                />
+                <Text style={isPaused ? styles.resumeButtonText : styles.pauseButtonText}>
+                  {isPaused ? '이어 달리기' : '일시정지'}
+                </Text>
               </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.endButton, isGpsPreparing && styles.disabledActionButton]}
-                onPress={handleEnd}
-                disabled={isGpsPreparing}
-              >
-                <Ionicons name="stop" size={18} color="#ffffff" />
-                <Text style={styles.endButtonText}>종료</Text>
-              </TouchableOpacity>
-            </>
-          )}
-        </View>
+            </View>
+            {showHoldHint && <Text style={styles.hintText}>종료하려면 1초 동안 누르고 있어 주세요</Text>}
+          </>
+        )}
         {runningMapStatus === 'error' && !isGpsPreparing && (
           <TouchableOpacity style={styles.mapRetryButton} onPress={handleRetryRunningMap}>
             <Text style={styles.mapRetryButtonText}>지도 다시 시도</Text>
@@ -1079,59 +1152,31 @@ const RunningTrackerScreen = ({ navigation }) => {
         )}
       </View>
 
-      <Modal visible={showFinishConfirmModal} transparent animationType="fade" onRequestClose={handleDiscardRunRecord}>
-        <View style={styles.finishModalOverlay}>
-          <View style={styles.finishModalCard}>
-            <Text style={styles.finishModalTitle}>러닝 기록을 저장할까요?</Text>
-            <View style={styles.finishMetricRow}>
-              <View style={styles.finishMetricItem}>
-                <Text style={styles.finishMetricLabel}>시간</Text>
-                <Text style={styles.finishMetricValue}>{pendingFinishData?.result?.duration || '00:00'}</Text>
-              </View>
-              <View style={styles.finishMetricItem}>
-                <Text style={styles.finishMetricLabel}>거리</Text>
-                <Text style={styles.finishMetricValue}>{pendingFinishData?.result?.distance || '0m'}</Text>
-              </View>
-              <View style={styles.finishMetricItem}>
-                <Text style={styles.finishMetricLabel}>페이스</Text>
-                <Text style={styles.finishMetricValue}>{pendingFinishData?.result?.pace || '0:00/km'}</Text>
-              </View>
-            </View>
-
-            <View style={styles.finishRouteWrap}>
-              {finishMapCoordinates.length >= 2 ? (
-                <RouteMap
-                  coordinates={finishMapCoordinates}
-                  width={300}
-                  height={172}
-                  debugTag="finish-modal"
-                />
-              ) : (
-                <Text style={styles.finishRoutePlaceholder}>이동 경로 데이터가 없습니다.</Text>
-              )}
-            </View>
-
-            <View style={styles.finishActionRow}>
-              <TouchableOpacity
-                style={[styles.finishActionButton, styles.finishDeleteButton]}
-                onPress={handleDiscardRunRecord}
-                disabled={isSavingRun}
-              >
-                <Text style={styles.finishDeleteButtonText}>삭제</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.finishActionButton, styles.finishSaveButton, isSavingRun && styles.disabledActionButton]}
-                onPress={handleSaveRunRecord}
-                disabled={isSavingRun}
-              >
-                {isSavingRun ? (
-                  <ActivityIndicator size="small" color="#000000" />
-                ) : (
-                  <Text style={styles.finishSaveButtonText}>저장</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
+      <Modal visible={showFinishConfirmModal} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={handleDiscardRunRecord}>
+        <View style={[styles.finishScreen, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 8 }]}>
+          <RunSummary
+            title="수고했어요"
+            startDate={startTimeRef.current}
+            distanceMeters={pendingFinishData?.finalDistanceMeters}
+            durationText={pendingFinishData?.result?.duration}
+            paceText={pendingFinishData?.result?.pace}
+            calories={pendingFinishData?.calories}
+            routeCoordinates={pendingFinishData?.finalRouteCoordinates}
+          />
+          <TouchableOpacity
+            style={[styles.finishSaveButton, isSavingRun && styles.disabledActionButton]}
+            onPress={handleSaveRunRecord}
+            disabled={isSavingRun}
+          >
+            {isSavingRun ? (
+              <ActivityIndicator size="small" color={colors.ON_PRIMARY} />
+            ) : (
+              <Text style={styles.finishSaveButtonText}>기록 저장</Text>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.finishDeleteButton} onPress={handleDiscardRunRecord} disabled={isSavingRun}>
+            <Text style={styles.finishDeleteButtonText}>저장하지 않고 삭제</Text>
+          </TouchableOpacity>
         </View>
       </Modal>
 
@@ -1139,301 +1184,380 @@ const RunningTrackerScreen = ({ navigation }) => {
   );
 };
 
-const createStyles = (colors) => StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.BACKGROUND,
-  },
-  fullMapWrap: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#101014', // intentional: map tile placeholder, immersive dark — keep
-  },
-  bottomModal: {
-    position: 'absolute',
-    left: 14,
-    right: 14,
-    bottom: 24,
+const createStyles = (colors, isDark) => {
+  const panelBg = isDark ? 'rgba(24,27,32,0.97)' : 'rgba(255,255,255,0.97)';
+  const warn = isDark ? '#FFB800' : '#A86200'; // 흰 배경에서는 노랑 글자가 안 읽혀 어둡게
+  const bigButton = {
+    height: 64,
     borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    backgroundColor: 'rgba(20,20,24,0.94)', // intentional: glass HUD overlay on fullscreen map — keep dark
-    paddingHorizontal: 14,
-    paddingTop: 14,
-    paddingBottom: 12,
-    zIndex: 6,
-  },
-  metricRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  metricItem: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  metricLabel: {
-    color: '#9A9AA0', // intentional: fixed light-gray text on always-dark map HUD overlay — keep
-    fontSize: 11,
-    marginBottom: 6,
-  },
-  metricValue: {
-    color: '#ffffff', // intentional: fixed white text on always-dark map HUD overlay — keep
-    fontSize: 19,
-    fontWeight: '700',
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  runningMapWebView: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#101014', // intentional: map tile placeholder, immersive dark — keep
-  },
-  runMarkerCurrent: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: '#3AF8FF', // intentional: GPS map marker accent color — keep
-    borderWidth: 2.5,
-    borderColor: '#fff', // intentional: marker border always white — keep
-  },
-  runMarkerStart: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: '#00C853', // intentional: map start marker green — keep
-    borderWidth: 2,
-    borderColor: '#fff', // intentional: marker border always white — keep
-  },
-  runMarkerEnd: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: '#FF3B30', // intentional: map end marker red — keep
-    borderWidth: 2,
-    borderColor: '#fff', // intentional: marker border always white — keep
-  },
-  mapLoadingOverlay: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(16,16,20,0.5)', // intentional: fullscreen dim overlay on map — keep
-    zIndex: 7,
-    paddingHorizontal: 18,
-  },
-  mapErrorOverlay: {
-    backgroundColor: 'rgba(16,16,20,0.18)', // intentional: immersive map overlay — keep
-  },
-  mapPlaceholderText: {
-    color: colors.TEXT_SECONDARY,
-    fontSize: 13,
-    textAlign: 'center',
-  },
-  gpsPreparingWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gpsPreparingText: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: '#ECFCFF', // intentional: light text on immersive dark glass overlay — keep
-    marginBottom: 6,
-  },
-  gpsPreparingSubText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#BBD2D6', // intentional: light subtext on immersive dark overlay — keep
-    textAlign: 'center',
-  },
-  gpsReadyFeedbackWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gpsReadyFeedbackText: {
-    marginTop: 6,
-    color: '#D8FCFF', // intentional: light text on immersive map overlay — keep
-    fontSize: 13,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  pauseButton: {
-    flex: 1,
-    backgroundColor: colors.PRIMARY,
-    borderRadius: 14,
-    paddingVertical: 16,
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
-    gap: 6,
-  },
-  startButton: {
-    flex: 1,
-    backgroundColor: colors.PRIMARY,
-    borderRadius: 14,
-    paddingVertical: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-    gap: 6,
-  },
-  startButtonText: {
-    color: '#000000', // intentional: black text on PRIMARY (cyan) button — keep
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  pauseButtonText: {
-    color: '#000000', // intentional: black text on PRIMARY (cyan) button — keep
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  endButton: {
-    flex: 1,
-    backgroundColor: colors.ERROR,
-    borderRadius: 14,
-    paddingVertical: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-    gap: 6,
-  },
-  endButtonText: {
-    color: '#ffffff', // intentional: white text on ERROR (red) button — keep
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  disabledActionButton: {
-    opacity: 0.45,
-  },
-  bgPermissionWarning: {
-    position: 'absolute',
-    left: 14,
-    right: 14,
-    bottom: 170,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(40,32,0,0.92)', // intentional: semantic amber warning — keep
-    borderWidth: 1,
-    borderColor: '#FF9F0A', // intentional: amber warning border — keep
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    zIndex: 10,
-  },
-  bgPermissionWarningText: {
-    flex: 1,
-    color: '#FFD966', // intentional: amber warning text — keep
-    fontSize: 11.5,
-    lineHeight: 16,
-  },
-  mapRetryButton: {
-    marginTop: 10,
-    alignSelf: 'center',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#3A3A40', // intentional: button inside immersive map area — keep dark
-    backgroundColor: '#222229', // intentional: dark button on map area — keep
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  mapRetryButtonText: {
-    color: '#E7E7EC', // intentional: light text on dark map area button — keep
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  finishModalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.58)', // intentional: standard modal dim — keep
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 18,
-  },
-  finishModalCard: {
-    width: '100%',
-    maxWidth: 340,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    backgroundColor: colors.SURFACE,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-  },
-  finishModalTitle: {
-    color: colors.TEXT,
-    fontSize: 17,
-    fontWeight: '700',
-    marginBottom: 12,
-    textAlign: 'center',
-  },
-  finishMetricRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  finishMetricItem: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  finishMetricLabel: {
-    color: colors.TEXT_SECONDARY,
-    fontSize: 12,
-    marginBottom: 4,
-  },
-  finishMetricValue: {
-    color: colors.TEXT,
-    fontSize: 20,
-    fontWeight: '700',
-  },
-  finishRouteWrap: {
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    backgroundColor: '#101014', // intentional: map preview container, always dark — keep
-    height: 172,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 12,
-    overflow: 'hidden',
-  },
-  finishRoutePlaceholder: {
-    color: colors.TEXT_SECONDARY,
-    fontSize: 12,
-    textAlign: 'center',
-  },
-  finishActionRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  finishActionButton: {
-    flex: 1,
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  finishDeleteButton: {
-    backgroundColor: colors.CARD,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-  },
-  finishDeleteButtonText: {
-    color: colors.TEXT,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  finishSaveButton: {
-    backgroundColor: colors.PRIMARY,
-  },
-  finishSaveButtonText: {
-    color: '#000000', // intentional: black text on PRIMARY (cyan) button — keep
-    fontSize: 14,
-    fontWeight: '800',
-  },
-});
+    gap: 8,
+  };
+
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.BACKGROUND,
+    },
+    fullMapWrap: {
+      ...StyleSheet.absoluteFillObject,
+      backgroundColor: '#101014', // intentional: map tile placeholder, immersive dark — keep
+    },
+    runningMapWebView: {
+      width: '100%',
+      height: '100%',
+      backgroundColor: '#101014', // intentional: map tile placeholder, immersive dark — keep
+    },
+    runMarkerCurrent: {
+      width: 16,
+      height: 16,
+      borderRadius: 8,
+      backgroundColor: '#3AF8FF', // intentional: GPS map marker accent color — keep
+      borderWidth: 2.5,
+      borderColor: '#fff', // intentional: marker border always white — keep
+    },
+    runMarkerStart: {
+      width: 14,
+      height: 14,
+      borderRadius: 7,
+      backgroundColor: '#00C853', // intentional: map start marker green — keep
+      borderWidth: 2,
+      borderColor: '#fff', // intentional: marker border always white — keep
+    },
+    runMarkerEnd: {
+      width: 14,
+      height: 14,
+      borderRadius: 7,
+      backgroundColor: '#FF3B30', // intentional: map end marker red — keep
+      borderWidth: 2,
+      borderColor: '#fff', // intentional: marker border always white — keep
+    },
+    mapLoadingOverlay: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      top: 0,
+      bottom: 0,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(16,16,20,0.5)', // intentional: fullscreen dim overlay on map — keep
+      zIndex: 7,
+      paddingHorizontal: 18,
+    },
+    mapErrorOverlay: {
+      backgroundColor: 'rgba(16,16,20,0.18)', // intentional: immersive map overlay — keep
+    },
+    mapPlaceholderText: {
+      color: colors.TEXT_SECONDARY,
+      fontSize: 13,
+      textAlign: 'center',
+    },
+    gpsPreparingWrap: {
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    gpsPreparingText: {
+      fontSize: 19,
+      fontWeight: '800',
+      color: '#ECFCFF', // intentional: light text on immersive dark glass overlay — keep
+      marginBottom: 6,
+    },
+    gpsPreparingSubText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: '#BBD2D6', // intentional: light subtext on immersive dark overlay — keep
+      textAlign: 'center',
+    },
+    gpsReadyFeedbackWrap: {
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    gpsReadyFeedbackText: {
+      marginTop: 6,
+      color: '#D8FCFF', // intentional: light text on immersive map overlay — keep
+      fontSize: 13,
+      fontWeight: '700',
+      textAlign: 'center',
+    },
+    bgPermissionWarning: {
+      position: 'absolute',
+      left: 14,
+      right: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: 'rgba(40,32,0,0.92)', // intentional: semantic amber warning — keep
+      borderWidth: 1,
+      borderColor: '#FF9F0A', // intentional: amber warning border — keep
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      zIndex: 10,
+    },
+    bgPermissionWarningText: {
+      flex: 1,
+      color: '#FFD966', // intentional: amber warning text — keep
+      fontSize: 11.5,
+      lineHeight: 16,
+    },
+    mapRetryButton: {
+      marginTop: 10,
+      alignSelf: 'center',
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: '#3A3A40', // intentional: button inside immersive map area — keep dark
+      backgroundColor: '#222229', // intentional: dark button on map area — keep
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+    },
+    mapRetryButtonText: {
+      color: '#E7E7EC', // intentional: light text on dark map area button — keep
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    topBar: {
+      position: 'absolute',
+      left: 16,
+      right: 16,
+      zIndex: 8, // 위치 확인 중 딤(7) 위 — 기다리는 동안에도 닫을 수 있게
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    closeButton: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: panelBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    closeSpacer: {
+      width: 44,
+      height: 44,
+    },
+    statusChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      height: 36,
+      paddingHorizontal: 14,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: panelBg,
+    },
+    statusChipPaused: {
+      borderColor: warn,
+    },
+    statusDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: colors.PRIMARY,
+    },
+    statusText: {
+      color: colors.TEXT,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    statusTextPaused: {
+      color: warn,
+      fontWeight: '700',
+    },
+    bottomModal: {
+      position: 'absolute',
+      left: 12,
+      right: 12,
+      bottom: 28,
+      borderRadius: 28,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: panelBg,
+      padding: 20,
+      gap: 18,
+      zIndex: 6,
+    },
+    weekBlock: {
+      gap: 10,
+    },
+    weekRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+    },
+    weekLabel: {
+      color: colors.TEXT_SECONDARY,
+      fontSize: 13,
+    },
+    weekValue: {
+      color: colors.TEXT,
+      fontSize: 15,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    weekGoal: {
+      color: colors.TEXT_SECONDARY,
+      fontWeight: '500',
+    },
+    track: {
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: colors.BORDER,
+      overflow: 'hidden',
+    },
+    trackFill: {
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: colors.PRIMARY,
+    },
+    startButton: {
+      ...bigButton,
+      backgroundColor: colors.PRIMARY,
+    },
+    startButtonText: {
+      color: colors.ON_PRIMARY,
+      fontSize: 19,
+      fontWeight: '800',
+    },
+    hintText: {
+      color: colors.TEXT_SECONDARY,
+      fontSize: 13,
+      textAlign: 'center',
+    },
+    heroWrap: {
+      alignItems: 'center',
+    },
+    heroLabel: {
+      color: colors.TEXT_SECONDARY,
+      fontSize: 13,
+    },
+    heroRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      gap: 6,
+    },
+    heroValue: {
+      color: colors.TEXT,
+      fontSize: 88,
+      lineHeight: 92,
+      fontWeight: '800',
+      letterSpacing: -2,
+      includeFontPadding: false, // Android: 큰 글자 위아래 여백 때문에 잘리지 않게
+      fontVariant: ['tabular-nums'],
+      flexShrink: 1,
+    },
+    heroValuePaused: {
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    heroUnit: {
+      color: colors.TEXT_SECONDARY,
+      fontSize: 22,
+      fontWeight: '700',
+    },
+    metricRow: {
+      flexDirection: 'row',
+      gap: 8,
+      paddingTop: 18,
+      borderTopWidth: 1,
+      borderTopColor: colors.BORDER,
+    },
+    metricItem: {
+      flex: 1,
+      alignItems: 'center',
+      gap: 4,
+    },
+    metricValue: {
+      color: colors.TEXT,
+      fontSize: 28,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    metricValuePaused: {
+      color: warn,
+    },
+    metricLabel: {
+      color: colors.TEXT_SECONDARY,
+      fontSize: 12,
+    },
+    actionRow: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    holdButton: {
+      ...bigButton,
+      flex: 1,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: colors.SURFACE,
+      overflow: 'hidden',
+    },
+    holdFill: {
+      position: 'absolute',
+      left: 0,
+      top: 0,
+      bottom: 0,
+      backgroundColor: isDark ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.14)',
+    },
+    holdButtonText: {
+      color: colors.TEXT,
+      fontSize: 16,
+      fontWeight: '700',
+    },
+    pauseButton: {
+      ...bigButton,
+      flex: 1.2,
+      backgroundColor: colors.TEXT,
+    },
+    pauseButtonText: {
+      color: colors.BACKGROUND,
+      fontSize: 18,
+      fontWeight: '800',
+    },
+    resumeButton: {
+      ...bigButton,
+      flex: 1.2,
+      backgroundColor: colors.PRIMARY,
+    },
+    resumeButtonText: {
+      color: colors.ON_PRIMARY,
+      fontSize: 18,
+      fontWeight: '800',
+    },
+    disabledActionButton: {
+      opacity: 0.45,
+    },
+    finishScreen: {
+      flex: 1,
+      backgroundColor: colors.BACKGROUND,
+      paddingHorizontal: 20,
+    },
+    finishSaveButton: {
+      height: 60,
+      borderRadius: 18,
+      backgroundColor: colors.PRIMARY,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    finishSaveButtonText: {
+      color: colors.ON_PRIMARY,
+      fontSize: 18,
+      fontWeight: '800',
+    },
+    finishDeleteButton: {
+      height: 48,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    finishDeleteButtonText: {
+      color: colors.TEXT_SECONDARY,
+      fontSize: 15,
+      fontWeight: '600',
+    },
+  });
+};
 
 export default RunningTrackerScreen;

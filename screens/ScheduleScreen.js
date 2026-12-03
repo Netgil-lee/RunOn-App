@@ -24,12 +24,11 @@ import EmptyStateIcon from '../components/EmptyStateIcon';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Picker } from '@react-native-picker/picker';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { useAuth } from '../contexts/AuthContext';
 import { useEvents } from '../contexts/EventContext';
 import { useGuide } from '../contexts/GuideContext';
 import { useTheme } from '../contexts/ThemeContext';
-import GuideOverlay from '../components/GuideOverlay';
 import firestoreService from '../services/firestoreService';
 import evaluationService from '../services/evaluationService';
 import RunningShareModal from '../components/RunningShareModal';
@@ -46,11 +45,20 @@ import kakaoPlacesService from '../services/kakaoPlacesService';
 import { getAppleFitnessService } from '../services/getAppleFitnessService';
 import healthConnectService from '../services/healthConnectService';
 import runningStatsService from '../services/runningStatsService';
+import { buildPeriodStats, PERIOD_WEEK, formatKm } from '../utils/runningStats';
 import {
   EXTERNAL_FITNESS_SOURCE,
   isRunOnWorkoutSource,
   mergeRunningWorkouts,
 } from '../utils/runningWorkouts';
+import { parseEventStart, getUpcomingEvents, formatDdayLabel } from '../utils/eventDateTime';
+import {
+  formatMyEventDate,
+  formatMyEventWhen,
+  sortEventsByStartAsc,
+  sortEventsByStartDesc,
+  getEventParticipantCount,
+} from '../utils/myEventList';
 
 const EXTERNAL_FITNESS_LABEL = EXTERNAL_FITNESS_SOURCE.label;
 
@@ -130,9 +138,11 @@ const buildDummyFeedWorkouts = () => {
   ];
 };
 
-const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMeetingCardRef, onMyCreatedMeetingsSectionRef, onMeetingCardRef, onMeetingCardMenuRef }) => {
-  const { colors } = useTheme();
+const ScheduleScreen = ({ navigation, route }) => {
+  const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const ts = useMemo(() => createTabStyles(colors, isDark), [colors, isDark]);
+  const isFocused = useIsFocused();
   const authContext = useAuth();
   const { user } = authContext || {};
   const [userProfile, setUserProfile] = useState(null);
@@ -164,40 +174,30 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
   const showMyCreatedFromRoute = route?.params?.showMyCreated;
   const showMyJoinedFromRoute = route?.params?.showMyJoined;
 
-  // 탭이 포커스될 때마다 메인 화면으로 리셋 (새 모임 만들기 생성 중이 아닐 때만)
+  // 탭이 포커스될 때마다 "같이 달리기"로 시작 (모임 만들기 중이 아닐 때만).
+  // 목록 탭(참여 중/내가 만든/종료)은 그대로 둔다 — 모임 상세에서 돌아왔을 때 보던 탭이 유지된다.
   useFocusEffect(
     React.useCallback(() => {
-      // 새 모임 만들기 생성 플로우 중이 아닐 때만 메인 화면으로 리셋
       if (!showCreateFlow) {
-        // 요구사항: 화면 재진입 시 항상 "같이 달리기"로 시작
         setMainMode('group');
-        setShowMyCreated(false);
-        setShowMyJoined(false);
-        setShowEndedEvents(false);
-        
+
         // 러닝매너 작성 모달창 표시 확인
         checkRunningMannerNotification();
-      } else {
       }
     }, [showCreateFlow])
   );
 
-  // route 파라미터에 따라 적절한 화면 표시
   useEffect(() => {
-    
-    if (showEndedEventsFromRoute) {
-      setShowEndedEvents(true);
-      // route 파라미터 초기화
-      navigation.setParams({ showEndedEvents: undefined });
-    } else if (showMyCreatedFromRoute) {
-      setShowMyCreated(true);
-      // route 파라미터 초기화
-      navigation.setParams({ showMyCreated: undefined });
-    } else if (showMyJoinedFromRoute) {
-      setShowMyJoined(true);
-      // route 파라미터 초기화
-      navigation.setParams({ showMyJoined: undefined });
-    }
+    const targetTab = showEndedEventsFromRoute ? 'ended'
+      : showMyCreatedFromRoute ? 'created'
+        : showMyJoinedFromRoute ? 'joined'
+          : null;
+    if (!targetTab) return;
+
+    setMainMode('group');
+    setListTab(targetTab);
+    // 탭을 다시 눌렀을 때 또 바뀌지 않도록 파라미터는 바로 비운다
+    navigation.setParams({ showEndedEvents: undefined, showMyCreated: undefined, showMyJoined: undefined });
   }, [showEndedEventsFromRoute, showMyCreatedFromRoute, showMyJoinedFromRoute, navigation]);
 
   const [showCreateFlow, setShowCreateFlow] = useState(false);
@@ -229,21 +229,8 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
       tension: 80,
     }).start();
   }, [mainMode, toggleAnim]);
-
-  const [showMyCreated, setShowMyCreated] = useState(false);
-  
-  // 내가 만든 모임 화면 진입 감지
-  useEffect(() => {
-    if (showMyCreated && onMyCreatedScreenEnter) {
-      try {
-        onMyCreatedScreenEnter();
-      } catch (error) {
-        console.error('❌ onMyCreatedScreenEnter 콜백 실행 오류:', error);
-      }
-    }
-  }, [showMyCreated]); // onMyCreatedScreenEnter 제거
-  const [showMyJoined, setShowMyJoined] = useState(false);
-  const [showEndedEvents, setShowEndedEvents] = useState(false);
+  // 내 모임 목록 탭: 'joined'(참여 중) | 'created'(내가 만든) | 'ended'(종료)
+  const [listTab, setListTab] = useState('joined');
   const [editingEvent, setEditingEvent] = useState(null);
   const [showLocationDetail, setShowLocationDetail] = useState(false);
   
@@ -266,37 +253,6 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
   const [expandedMemoWorkoutId, setExpandedMemoWorkoutId] = useState(null);
   
   // 가이드 타겟 refs
-  const [createMeetingCardRef, setCreateMeetingCardRef] = useState(null);
-  const [myCreatedMeetingsSectionRef, setMyCreatedMeetingsSectionRef] = useState(null);
-  const [meetingCardRef, setMeetingCardRef] = useState(null);
-  const [meetingCardMenuRef, setMeetingCardMenuRef] = useState(null);
-
-  
-  
-  // ref 설정을 위한 useEffect
-  useEffect(() => {
-    if (onCreateMeetingCardRef) {
-      onCreateMeetingCardRef(createMeetingCardRef);
-    }
-  }, [createMeetingCardRef, onCreateMeetingCardRef]);
-  
-  useEffect(() => {
-    if (onMyCreatedMeetingsSectionRef) {
-      onMyCreatedMeetingsSectionRef(myCreatedMeetingsSectionRef);
-    }
-  }, [myCreatedMeetingsSectionRef, onMyCreatedMeetingsSectionRef]);
-  
-  useEffect(() => {
-    if (onMeetingCardRef) {
-      onMeetingCardRef(meetingCardRef);
-    }
-  }, [meetingCardRef, onMeetingCardRef]);
-  
-  useEffect(() => {
-    if (onMeetingCardMenuRef) {
-      onMeetingCardMenuRef(meetingCardMenuRef);
-    }
-  }, [meetingCardMenuRef, onMeetingCardMenuRef]);
   
   
 
@@ -367,6 +323,59 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
     });
   }, [persistFeedMeta]);
 
+  // RunOn으로 측정한 기록 삭제 (카드의 ⋯ 버튼과 길게 누르기가 함께 쓴다)
+  const confirmDeleteWorkout = (workout) => {
+    Alert.alert(
+      '러닝 기록 삭제',
+      'RunOn 측정 기록을 삭제하시겠어요?',
+      [
+        { text: '취소', style: 'cancel' },
+        {
+          text: '삭제',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await runOnRunningService.deleteRecord(workout.id);
+              setFeedMetaMap((prev) => {
+                const next = { ...prev };
+                delete next[workout.id];
+                persistFeedMeta(next);
+                return next;
+              });
+              setMemoDraftMap((prev) => {
+                const next = { ...prev };
+                delete next[workout.id];
+                return next;
+              });
+              await loadRunningFeed();
+            } catch (error) {
+              Alert.alert('오류', '기록 삭제에 실패했습니다.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  // 이번 주(월~일) 거리·횟수: 홈·러닝 통계와 같은 기록, 같은 집계
+  const [weekSummary, setWeekSummary] = useState({ totalDistanceMeters: 0, runCount: 0 });
+  useEffect(() => {
+    if (mainMode !== 'feed' || !isFocused) return undefined;
+
+    let cancelled = false;
+    runningStatsService
+      .loadAllWorkouts()
+      .then(({ workouts }) => {
+        if (cancelled) return;
+        setWeekSummary(buildPeriodStats(workouts, { period: PERIOD_WEEK, anchorDate: new Date() }).summary);
+      })
+      .catch((error) => console.warn('주간 러닝 요약 조회 실패:', error?.message || error));
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mainMode, isFocused, feedWorkouts.length]);
+
   const handleFeedLikePress = (workout) => {
     if (!workout?.id) return;
     setExpandedEffortWorkoutId((prev) => (prev === workout.id ? null : workout.id));
@@ -410,7 +419,7 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
   const isLoadingMoreFeedRoutesRef = useRef(false);
 
   const loadRunningFeed = useCallback(async () => {
-    if (mainMode !== 'feed' || showCreateFlow || showMyCreated || showMyJoined || showEndedEvents) {
+    if (mainMode !== 'feed' || showCreateFlow) {
       return;
     }
 
@@ -468,7 +477,7 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
     } finally {
       setIsFeedLoading(false);
     }
-  }, [mainMode, showCreateFlow, showMyCreated, showMyJoined, showEndedEvents]);
+  }, [mainMode, showCreateFlow]);
 
   useEffect(() => {
     loadRunningFeed();
@@ -825,7 +834,7 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
                 const chatRoom = { id: createdEvent.chatRoomId, title: `${newEvent.title} 🏃‍♀️` };
                 navigation.navigate('Chat', { chatRoom });
               } else {
-                navigation.navigate('CommunityTab');
+                navigation.navigate('CommunityTab', { activeTab: '채팅' });
               }
             }
           }
@@ -881,27 +890,44 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
     );
   };
 
-  const handleViewMyCreated = () => {
-    setShowMyCreated(true);
-  };
+  // 내 모임 목록 (종료된 모임은 '종료' 탭에만)
+  const joinedList = useMemo(
+    () => sortEventsByStartAsc((userJoinedEvents || []).filter((event) => event.status !== 'ended')),
+    [userJoinedEvents]
+  );
+  const createdList = useMemo(
+    () => sortEventsByStartAsc((userCreatedEvents || []).filter((event) => event.status !== 'ended')),
+    [userCreatedEvents]
+  );
+  const endedList = useMemo(
+    () => sortEventsByStartDesc((endedEvents || []).filter((event) =>
+      // 내가 만들었거나 참여한 모임만
+      event.organizerId === user?.uid ||
+      (Array.isArray(event.participants) && event.participants.includes(user?.uid))
+    )),
+    [endedEvents, user?.uid]
+  );
 
-  const handleViewMyJoined = () => {
-    // '내가 참여한 모임' 카드 클릭 시 알림표시 제거
-    clearMeetingNotificationBadge();
-    setShowMyJoined(true);
-  };
+  // 다가오는 내 모임: 만든 모임과 참여한 모임을 합쳐 가장 먼저 시작하는 1개
+  const nextUpcoming = useMemo(
+    () => getUpcomingEvents([...createdList, ...joinedList])[0] || null,
+    [createdList, joinedList]
+  );
 
-  const handleBackToMain = () => {
-    setShowMyCreated(false);
-    setShowMyJoined(false);
-    setShowEndedEvents(false);
-  };
+  // 탭에 들어오면 그 탭의 알림 점을 지운다
+  useEffect(() => {
+    if (!isFocused || showCreateFlow || mainMode !== 'group') return;
+    if (listTab === 'joined' && hasMeetingNotification) {
+      clearMeetingNotificationBadge();
+    }
+  }, [isFocused, showCreateFlow, mainMode, listTab, hasMeetingNotification]);
 
-  const handleViewEndedEvents = () => {
-    // 종료된 모임 옵션카드 클릭 처리
-    handleEndedEventsOptionClick();
-    setShowEndedEvents(true);
-  };
+  useEffect(() => {
+    if (!isFocused || showCreateFlow || mainMode !== 'group') return;
+    if (listTab === 'ended') {
+      handleEndedEventsOptionClick();
+    }
+  }, [isFocused, showCreateFlow, mainMode, listTab]);
 
   const handleEventPress = (event, currentScreen) => {
     // 종료된 모임 카드 클릭 시 알림 처리
@@ -976,181 +1002,117 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
     );
   }
 
-  // 내가 만든 모임 화면
-  if (showMyCreated) {
-    return (
-      <SafeAreaView style={styles.container} edges={['top']}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={handleBackToMain} style={styles.headerBackButton}>
-            <Ionicons name="arrow-back" size={24} color={colors.TEXT} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>내가 만든 모임</Text>
-          <View style={styles.headerRight} />
+  const listTabs = [
+    { key: 'joined', label: '참여 중', count: joinedList.length, hasDot: !!hasMeetingNotification },
+    { key: 'created', label: '내가 만든', count: createdList.length, hasDot: false },
+    { key: 'ended', label: '종료', count: endedList.length, hasDot: !!hasRatingNotificationForEndedEventsOption() },
+  ];
+  const currentList = listTab === 'created' ? createdList : listTab === 'ended' ? endedList : joinedList;
+  // 빈 상태에 '모임 만들기' 버튼이 있으면 떠 있는 버튼은 숨긴다
+  const isEmptyWithCreateButton = currentList.length === 0 && listTab !== 'ended';
+
+  const renderListEmpty = () => {
+    if (listTab === 'ended') {
+      return (
+        <View style={ts.empty}>
+          <View style={ts.emptyArt}>
+            <EmptyStateIcon name="noEnded" />
+          </View>
+          <Text style={ts.emptyTitle}>종료된 모임이 없어요</Text>
+          <Text style={ts.emptyText}>모임이 종료되면 여기에서 확인할 수 있어요.</Text>
         </View>
-
-        <ScrollView
-          style={styles.content}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ flexGrow: 1, paddingBottom: tabBarSpace + 24 }}
-        >
-          {userCreatedEvents.filter(event => event.status !== 'ended').length === 0 ? (
-            <View style={styles.emptyState}>
-              <EmptyStateIcon name="noCreated" size={80} />
-              <Text style={styles.emptyTitle}>생성한 모임이 없어요</Text>
-              <Text style={styles.emptySubtitle}>
-                새로운 러닝 모임을 만들어보세요!
-              </Text>
-              <TouchableOpacity style={styles.createButton} onPress={handleCreateEvent}>
-                <Ionicons name="add" size={24} color="#000000" />
-                <Text style={styles.createButtonText}>모임 생성하기</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <View style={styles.eventsList}>
-              {userCreatedEvents
-                .filter(event => event.status !== 'ended') // 종료된 모임 제외
-                .map((event, index) => (
-                <ScheduleCard
-                  key={event.id || index}
-                  id={index === 0 ? 'meetingCard' : undefined}
-                  event={event}
-                  onEdit={() => handleEditEvent(event)}
-                  onDelete={() => handleDeleteEvent(event.id)}
-                  onMeetingCardRef={index === 0 ? onMeetingCardRef : undefined}
-                  onMeetingCardMenuRef={index === 0 ? onMeetingCardMenuRef : undefined}
-                  onPress={(e) => handleEventPress(e, 'myCreated')}
-                  onMenuPress={(event) => {
-                    // 메뉴 버튼 클릭 시 수정/삭제 옵션 표시
-                    setEditingEvent(event);
-                  }}
-                  isCreatedByMe={true}
-                  cardIndex={index}
-                  hasMeetingNotification={hasMeetingNotification}
-                  navigation={navigation}
-                  user={user}
-                />
-              ))}
-            </View>
-          )}
-        </ScrollView>
-      </SafeAreaView>
-    );
-  }
-
-  // 내가 참여한 모임 화면
-  if (showMyJoined) {
+      );
+    }
+    const isCreatedTab = listTab === 'created';
     return (
-      <SafeAreaView style={styles.container} edges={['top']}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={handleBackToMain} style={styles.headerBackButton}>
-            <Ionicons name="arrow-back" size={24} color={colors.TEXT} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>내가 참여한 모임</Text>
-          <View style={styles.headerRight} />
+      <View style={ts.empty}>
+        <View style={ts.emptyArt}>
+          <EmptyStateIcon name={isCreatedTab ? 'noCreated' : 'noJoined'} />
         </View>
-
-        <ScrollView
-          style={styles.content}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ flexGrow: 1, paddingBottom: tabBarSpace + 24 }}
-        >
-          {userJoinedEvents.filter(event => event.status !== 'ended').length === 0 ? (
-            <View style={styles.emptyState}>
-              <EmptyStateIcon name="noJoined" size={80} />
-              <Text style={styles.emptyTitle}>참여한 모임이 없어요</Text>
-              <Text style={styles.emptySubtitle}>
-                다른 사람들의 러닝 모임에 참여해보세요!
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.eventsList}>
-              {userJoinedEvents
-                .filter(event => event.status !== 'ended') // 종료된 모임 제외
-                .map((event, index) => (
-                <ScheduleCard
-                  key={event.id}
-                  event={event}
-                  onEdit={null} // 참여한 모임은 수정 불가
-                  onDelete={null} // 참여한 모임은 삭제 불가
-                  onPress={(e) => handleEventPress(e, 'myJoined')}
-                  isCreatedByMe={false}
-                  showOrganizerInfo={true}
-                  cardIndex={index}
-                  showJoinButton={true} // 참여한 모임에서는 나가기 버튼 표시
-                  hasMeetingNotification={hasMeetingNotification}
-                  navigation={navigation}
-                  user={user}
-                />
-              ))}
-            </View>
-          )}
-        </ScrollView>
-      </SafeAreaView>
+        <Text style={ts.emptyTitle}>{isCreatedTab ? '만든 모임이 없어요' : '참여 중인 모임이 없어요'}</Text>
+        <Text style={ts.emptyText}>
+          {isCreatedTab ? '직접 모임을 열고 함께 달려 보세요.' : '주변 모임에 참여하거나\n직접 모임을 열어 보세요.'}
+        </Text>
+        <View style={ts.emptyButtons}>
+          <TouchableOpacity
+            style={ts.emptyButton}
+            onPress={() => navigation.navigate('MapTab', { activeToggle: 'events' })}
+            accessibilityRole="button"
+          >
+            <Text style={ts.emptyButtonText}>모임 찾기</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[ts.emptyButton, ts.emptyButtonPrimary]}
+            onPress={handleCreateEvent}
+            accessibilityRole="button"
+          >
+            <Text style={[ts.emptyButtonText, ts.emptyButtonPrimaryText]}>모임 만들기</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
     );
-  }
+  };
 
-  // 종료된 모임 화면
-  if (showEndedEvents) {
+  const renderListRow = (event, index) => {
+    const isLast = index === currentList.length - 1;
+    if (listTab === 'created') {
+      return (
+        <ScheduleCard
+          key={event.id || index}
+          event={event}
+          onEdit={() => handleEditEvent(event)}
+          onDelete={() => handleDeleteEvent(event.id)}
+          onPress={(e) => handleEventPress(e, 'myCreated')}
+          isCreatedByMe={true}
+          cardIndex={index}
+          isLast={isLast}
+          hasMeetingNotification={hasMeetingNotification}
+          navigation={navigation}
+          user={user}
+        />
+      );
+    }
+    if (listTab === 'ended') {
+      return (
+        <ScheduleCard
+          key={event.id || index}
+          event={event}
+          onEdit={null} // 종료된 모임은 수정 불가
+          onDelete={null}
+          onPress={(e) => handleEventPress(e, 'endedEvents')}
+          onEndedLongPress={handleEndedEventLongPressDelete}
+          isCreatedByMe={event.isCreatedByUser}
+          showOrganizerInfo={true}
+          cardIndex={index}
+          isLast={isLast}
+          showJoinButton={false}
+          isEnded={true}
+          hasRatingNotification={hasRatingNotificationForEvent(event.id)}
+          navigation={navigation}
+          user={user}
+        />
+      );
+    }
     return (
-      <SafeAreaView style={styles.container} edges={['top']}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={handleBackToMain} style={styles.headerBackButton}>
-            <Ionicons name="arrow-back" size={24} color={colors.TEXT} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>종료된 모임</Text>
-          <View style={styles.headerRight} />
-        </View>
-
-        <ScrollView
-          style={styles.content}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ flexGrow: 1, paddingBottom: tabBarSpace + 24 }}
-        >
-          {endedEvents.filter(event => 
-            event.organizerId === user?.uid || 
-            (event.participants && event.participants.includes(user?.uid))
-          ).length === 0 ? (
-            <View style={styles.emptyState}>
-              <EmptyStateIcon name="noEnded" size={80} />
-              <Text style={styles.emptyTitle}>종료된 모임이 없어요</Text>
-              <Text style={styles.emptySubtitle}>
-                모임이 종료되면 여기에서 확인할 수 있습니다.
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.eventsList}>
-              {endedEvents
-                .filter(event => 
-                  // 사용자가 생성한 모임이거나 참여한 모임만 표시
-                  event.organizerId === user?.uid || 
-                  (event.participants && event.participants.includes(user?.uid))
-                )
-                .map((event, index) => (
-                <ScheduleCard
-                  key={event.id || index}
-                  event={event}
-                  onEdit={null} // 종료된 모임은 수정 불가
-                  onDelete={null}
-                  onPress={(e) => handleEventPress(e, 'endedEvents')}
-                  onEndedLongPress={handleEndedEventLongPressDelete}
-                  isCreatedByMe={event.isCreatedByUser}
-                  showOrganizerInfo={true}
-                  cardIndex={index}
-                  showJoinButton={false} // 종료된 모임에서는 버튼 숨김
-                  isEnded={true}
-                  hasRatingNotification={hasRatingNotificationForEvent(event.id)}
-                  navigation={navigation}
-                  user={user}
-                />
-              ))}
-            </View>
-          )}
-        </ScrollView>
-      </SafeAreaView>
+      <ScheduleCard
+        key={event.id || index}
+        event={event}
+        onEdit={null} // 참여한 모임은 수정 불가
+        onDelete={null} // 참여한 모임은 삭제 불가
+        onPress={(e) => handleEventPress(e, 'myJoined')}
+        isCreatedByMe={false}
+        showOrganizerInfo={true}
+        cardIndex={index}
+        isLast={isLast}
+        showJoinButton={true}
+        hasMeetingNotification={hasMeetingNotification}
+        navigation={navigation}
+        user={user}
+      />
     );
-  }
+  };
 
-  // 메인 모임 화면 (3개 옵션)
+  // 메인 모임 화면
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       {/* 모드 토글 (모임탭 최상단 고정 - 스크롤해도 항상 보임) */}
@@ -1202,183 +1164,157 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
       <ScrollView
         style={styles.scrollView}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={[
-          styles.scrollContent,
-          { flexGrow: 1, paddingBottom: tabBarSpace + 24 },
-        ]}
+        contentContainerStyle={[styles.scrollContent, { flexGrow: 1, paddingBottom: tabBarSpace + (mainMode === 'group' ? 84 : 24) }]}
         onScroll={handleFeedScroll}
         scrollEventThrottle={16}
       >
-        {/* 헤더 섹션 */}
-        <View style={styles.headerSection}>
-          <Text style={styles.title}>{mainMode === 'group' ? '모임' : '러닝 피드'}</Text>
-          <Text style={styles.subtitle}>
-            {mainMode === 'group'
-              ? '러닝 모임을 만들고 관리해보세요'
-              : `${EXTERNAL_FITNESS_LABEL}와 RunOn 러닝 기록을 함께 확인하고 공유 이미지를 저장해보세요`}
-          </Text>
-        </View>
+        {/* 헤더 섹션 (러닝 피드에서만) */}
+        {mainMode === 'feed' && (
+          <View style={styles.headerSection}>
+            <Text style={styles.title}>러닝 피드</Text>
+            <Text style={styles.subtitle}>
+              {`${EXTERNAL_FITNESS_LABEL}와 RunOn 러닝 기록을 함께 확인하고 공유 이미지를 저장해보세요`}
+            </Text>
+          </View>
+        )}
 
         {mainMode === 'group' ? (
-          <>
-            {/* 새 모임 만들기 */}
-            <TouchableOpacity
-              id="createMeetingCard"
-              ref={setCreateMeetingCardRef}
-              style={styles.mainOptionCard}
-              onPress={handleCreateEvent}
-            >
-              <View style={[styles.optionIconContainer, { backgroundColor: colors.PRIMARY }]}>
-                <Ionicons name="add-circle" size={30} color="#0F1115" />
-              </View>
-              <View style={styles.optionContent}>
-                <View style={styles.optionTitleRow}>
-                  <Text style={styles.optionTitle}>새 모임 만들기</Text>
-                </View>
-                <Text style={styles.optionSubtitle}>
-                  새로운 러닝 모임을 생성하고 다른 사람들과 함께 달려보세요
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={24} color="#666666" style={styles.optionChevron} />
-            </TouchableOpacity>
-
-            {/* 내가 참여한 모임 */}
-            <TouchableOpacity style={styles.mainOptionCard} onPress={handleViewMyJoined}>
-              {hasMeetingNotification && (
-                <View style={styles.cardTopNotificationBadge} />
-              )}
-              <View style={[styles.optionIconContainer, { backgroundColor: 'rgba(137, 175, 181, 0.9)' }]}>
-                <Ionicons name="people" size={30} color="#0F1115" />
-              </View>
-              <View style={styles.optionContent}>
-                <View style={styles.optionTitleRow}>
-                  <Text style={styles.optionTitle}>내가 참여한 모임</Text>
-                  <View style={styles.optionBadge}>
-                    <Text style={styles.optionBadgeText}>{userJoinedEvents.filter(event => event.status !== 'ended').length}개</Text>
+          <View style={ts.groupContent}>
+            {/* 다가오는 내 모임 — 없으면 자리를 숨긴다 */}
+            {nextUpcoming && (
+              <>
+                <Text style={ts.sectionTitle}>다가오는 내 모임</Text>
+                <TouchableOpacity
+                  style={ts.hero}
+                  activeOpacity={0.85}
+                  onPress={() => handleEventPress(
+                    nextUpcoming.event,
+                    nextUpcoming.event.isCreatedByUser ? 'myCreated' : 'myJoined'
+                  )}
+                  accessibilityRole="button"
+                  accessibilityLabel={`다가오는 내 모임 ${nextUpcoming.event.title}`}
+                >
+                  <View style={ts.heroPhoto}>
+                    {nextUpcoming.event.imageUrl ? (
+                      <Image
+                        source={{ uri: nextUpcoming.event.imageUrl }}
+                        style={StyleSheet.absoluteFill}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <Ionicons name="walk-outline" size={30} color={colors.TEXT_SECONDARY} />
+                    )}
+                    <View style={ts.heroDday}>
+                      <Text style={ts.heroDdayText}>{formatDdayLabel(nextUpcoming.start)}</Text>
+                    </View>
+                    <View style={ts.heroWhen}>
+                      <Text style={ts.heroWhenText}>{formatMyEventWhen(nextUpcoming.start)}</Text>
+                    </View>
                   </View>
-                </View>
-                <Text style={styles.optionSubtitle}>
-                  참여 신청한 러닝 모임들을 확인하고 관리하세요
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={24} color="#666666" style={styles.optionChevron} />
-            </TouchableOpacity>
-
-            {/* 내가 만든 모임 */}
-            <TouchableOpacity
-              id="myCreatedMeetingsSection"
-              ref={setMyCreatedMeetingsSectionRef}
-              style={styles.mainOptionCard}
-              onPress={handleViewMyCreated}
-            >
-              <View style={[styles.optionIconContainer, { backgroundColor: 'rgba(137, 175, 181, 0.9)' }]}>
-                <Ionicons name="create" size={30} color="#0F1115" />
-              </View>
-              <View style={styles.optionContent}>
-                <View style={styles.optionTitleRow}>
-                  <Text style={styles.optionTitle}>내가 만든 모임</Text>
-                  <View style={styles.optionBadge}>
-                    <Text style={styles.optionBadgeText}>{userCreatedEvents.filter(event => event.status !== 'ended').length}개</Text>
+                  <View style={ts.heroBody}>
+                    <Text style={ts.heroTitle} numberOfLines={1}>{nextUpcoming.event.title}</Text>
+                    <Text style={ts.heroSub} numberOfLines={1}>
+                      {[
+                        nextUpcoming.event.location,
+                        nextUpcoming.event.maxParticipants
+                          ? `${getEventParticipantCount(nextUpcoming.event)}/${nextUpcoming.event.maxParticipants}명`
+                          : `${getEventParticipantCount(nextUpcoming.event)}명`,
+                      ].filter(Boolean).join(' · ')}
+                    </Text>
                   </View>
-                </View>
-                <Text style={styles.optionSubtitle}>
-                  내가 만든 러닝 모임들을 관리하고 참여자를 확인하세요
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={24} color="#666666" style={styles.optionChevron} />
-            </TouchableOpacity>
+                </TouchableOpacity>
+              </>
+            )}
 
-            {/* 종료된 모임 */}
-            <TouchableOpacity style={styles.mainOptionCard} onPress={handleViewEndedEvents}>
-              {hasRatingNotificationForEndedEventsOption() && (
-                <View style={styles.cardTopNotificationBadge} />
-              )}
-              <View style={[styles.optionIconContainer, { backgroundColor: colors.PRIMARY }]}>
-                <Ionicons name="checkmark-circle" size={30} color="#0F1115" />
-              </View>
-              <View style={styles.optionContent}>
-                <View style={styles.optionTitleRow}>
-                  <Text style={styles.optionTitle}>종료된 모임</Text>
-                  <View style={styles.optionBadge}>
-                    <Text style={styles.optionBadgeText}>{endedEvents.filter(event =>
-                      event.organizerId === user?.uid ||
-                      (event.participants && event.participants.includes(user?.uid))
-                    ).length}개</Text>
-                  </View>
-                </View>
-                <Text style={styles.optionSubtitle}>
-                  종료된 모임을 확인하고 <Text style={{ color: colors.PRIMARY }}>러닝매너</Text>를 작성하세요
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={24} color="#666666" style={styles.optionChevron} />
-            </TouchableOpacity>
-
-            {/* 추가 정보 섹션 */}
-            <View style={styles.infoSection}>
-              <Text style={styles.infoTitle}>💡 모임 관리 팁</Text>
-              <View style={styles.infoItem}>
-                <Ionicons name="checkmark-circle" size={16} color={colors.PRIMARY} />
-                <Text style={styles.infoText}>모임 생성 시 상세한 정보를 입력하면 더 많은 참여자를 모을 수 있어요</Text>
-              </View>
-              <View style={styles.infoItem}>
-                <Ionicons name="checkmark-circle" size={16} color={colors.PRIMARY} />
-                <Text style={styles.infoText}>참여한 모임은 시작 24시간 전까지 취소할 수 있어요</Text>
-              </View>
-              <View style={styles.infoItem}>
-                <Ionicons name="checkmark-circle" size={16} color={colors.PRIMARY} />
-                <Text style={styles.infoText}>날씨나 상황 변경 시 참여자들에게 미리 알려주세요</Text>
-              </View>
+            {/* 내 모임 목록 탭 */}
+            <View style={ts.tabs}>
+              {listTabs.map((tab) => {
+                const selected = listTab === tab.key;
+                return (
+                  <TouchableOpacity
+                    key={tab.key}
+                    style={[ts.tab, selected && ts.tabOn]}
+                    onPress={() => setListTab(tab.key)}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={`${tab.label} ${tab.count}개${tab.hasDot ? ', 새 소식 있음' : ''}`}
+                  >
+                    <Text style={[ts.tabText, selected && ts.tabTextOn]}>
+                      {tab.label}
+                      <Text style={ts.tabCount}> {tab.count}</Text>
+                    </Text>
+                    {tab.hasDot && <View style={ts.tabDot} />}
+                  </TouchableOpacity>
+                );
+              })}
             </View>
-          </>
+
+            {currentList.length === 0 ? renderListEmpty() : currentList.map(renderListRow)}
+          </View>
         ) : (
           <>
+            {/* 이번 주 요약 → 러닝 통계 (스펙: design/settings-feed-redesign/README.md) */}
             <TouchableOpacity
-              style={styles.statsEntryButton}
+              style={ts.feedSummary}
               activeOpacity={0.85}
               onPress={() => navigation.navigate('RunningStats')}
+              accessibilityRole="button"
+              accessibilityLabel="러닝 통계 보기"
             >
-              <Ionicons name="stats-chart" size={18} color="#000000" />
-              <Text style={styles.statsEntryButtonText}>러닝 통계 보기</Text>
-              <Ionicons name="chevron-forward" size={18} color="#000000" />
+              <View style={ts.feedSummaryBody}>
+                <Text style={ts.feedSummaryLabel}>이번 주</Text>
+                <Text style={ts.feedSummaryValue}>
+                  {formatKm(weekSummary.totalDistanceMeters, 2)}km
+                  <Text style={ts.feedSummaryCount}> · {weekSummary.runCount}회</Text>
+                </Text>
+              </View>
+              <Text style={ts.feedSummaryLink}>통계 보기</Text>
+              <Ionicons name="chevron-forward" size={16} color={colors.TEXT_SECONDARY_STRONG} />
             </TouchableOpacity>
 
             {isFeedLoading ? (
-              <View style={styles.runningFeedPlaceholderCard}>
+              <View style={ts.feedNotice}>
                 <ActivityIndicator size="small" color={colors.PRIMARY} />
-                <Text style={styles.runningFeedPlaceholderTitle}>러닝 기록을 불러오는 중</Text>
+                <Text style={ts.feedNoticeTitle}>러닝 기록을 불러오는 중</Text>
               </View>
             ) : feedErrorCode ? (
-              <View style={styles.runningFeedPlaceholderCard}>
-                <Ionicons name="warning-outline" size={34} color="#FFCC00" />
-                <Text style={styles.runningFeedPlaceholderTitle}>러닝 기록을 불러오지 못했어요</Text>
-                <Text style={styles.runningFeedPlaceholderText}>
+              <View style={ts.feedNotice}>
+                <Text style={ts.feedNoticeTitle}>러닝 기록을 불러오지 못했어요</Text>
+                <Text style={ts.feedNoticeText}>
                   {feedErrorCode === 'NO_PERMISSION'
                     ? `${EXTERNAL_FITNESS_LABEL} 권한을 확인해주세요.`
                     : '잠시 후 다시 시도해주세요.'}
                 </Text>
-                <TouchableOpacity style={styles.runningFeedRetryButton} onPress={loadRunningFeed}>
-                  <Text style={styles.runningFeedRetryButtonText}>다시 시도</Text>
+                <TouchableOpacity style={ts.feedNoticeButton} onPress={loadRunningFeed} accessibilityRole="button">
+                  <Text style={ts.feedNoticeButtonText}>다시 시도</Text>
                 </TouchableOpacity>
               </View>
             ) : feedWorkouts.length === 0 ? (
-              <View style={styles.runningFeedPlaceholderCard}>
-                <Ionicons name="fitness-outline" size={34} color={colors.PRIMARY} />
-                <Text style={styles.runningFeedPlaceholderTitle}>러닝 기록이 없어요</Text>
-                <Text style={styles.runningFeedPlaceholderText}>
-                  {`RunOn과 ${EXTERNAL_FITNESS_LABEL}의 러닝 기록이 여기에 표시됩니다.`}
+              <View style={ts.feedNotice}>
+                <Text style={ts.feedNoticeTitle}>아직 러닝 기록이 없어요</Text>
+                <Text style={ts.feedNoticeText}>
+                  RunOn으로 달리거나 {EXTERNAL_FITNESS_LABEL}를 연결하면{'\n'}기록이 여기에 쌓여요.
                 </Text>
+                <TouchableOpacity
+                  style={ts.feedNoticeButton}
+                  onPress={() => navigation.navigate('RunningTracker')}
+                  accessibilityRole="button"
+                >
+                  <Text style={ts.feedNoticeButtonText}>러닝 시작하기</Text>
+                </TouchableOpacity>
               </View>
             ) : (
-              <View style={styles.runningFeedList}>
-                {feedWorkouts.slice(0, feedVisibleCount).map((workout, index, slicedWorkouts) => {
+              <View style={ts.feedList}>
+                {feedWorkouts.slice(0, feedVisibleCount).map((workout) => {
                   const isRunOnWorkout = isRunOnWorkoutSource(workout);
                   const isRunOnLocalWorkout = isRunOnWorkout && `${workout?.id || ''}`.startsWith('runon-');
-                  const isLastItem = index === slicedWorkouts.length - 1;
                   const workoutMeta = feedMetaMap?.[workout.id] || {};
                   const effortLevel = Number.isInteger(workoutMeta?.effortLevel)
                     ? Math.max(0, Math.min(10, workoutMeta.effortLevel))
                     : null;
                   const savedMemo = `${workoutMeta?.memo || ''}`.trim();
+                  const isEffortOpen = expandedEffortWorkoutId === workout.id;
+                  const isMemoOpen = expandedMemoWorkoutId === workout.id;
                   const startedAt = workout.startTime ? new Date(workout.startTime) : null;
                   const dateLabel = startedAt
                     ? startedAt.toLocaleDateString('ko-KR', {
@@ -1393,171 +1329,156 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
                         minute: '2-digit',
                         hour12: true,
                       })
-                    : '-';
+                    : '';
+
                   return (
                     <TouchableOpacity
                       key={workout.id}
-                      style={[styles.runningFeedItemCard, !isLastItem && styles.runningFeedItemDivider]}
+                      style={ts.feedCard}
                       activeOpacity={1}
                       onLongPress={() => {
-                        if (!isRunOnLocalWorkout) return;
-                        Alert.alert(
-                          '러닝 기록 삭제',
-                          'RunOn 측정 기록을 삭제하시겠어요?',
-                          [
-                            { text: '취소', style: 'cancel' },
-                            {
-                              text: '삭제',
-                              style: 'destructive',
-                              onPress: async () => {
-                                try {
-                                  await runOnRunningService.deleteRecord(workout.id);
-                                  runningStatsService.clearCache();
-                                  setFeedMetaMap((prev) => {
-                                    const next = { ...prev };
-                                    delete next[workout.id];
-                                    persistFeedMeta(next);
-                                    return next;
-                                  });
-                                  setMemoDraftMap((prev) => {
-                                    const next = { ...prev };
-                                    delete next[workout.id];
-                                    return next;
-                                  });
-                                  await loadRunningFeed();
-                                } catch (error) {
-                                  Alert.alert('오류', '기록 삭제에 실패했습니다.');
-                                }
-                              },
-                            },
-                          ]
-                        );
+                        if (isRunOnLocalWorkout) confirmDeleteWorkout(workout);
                       }}
                       delayLongPress={350}
                     >
-                      <View style={styles.runningFeedItemHeader}>
-                        <View>
-                          <Text style={styles.runningFeedItemDate}>{dateLabel}</Text>
-                          <View style={[styles.runningFeedSourceBadge, isRunOnWorkout && styles.runningFeedSourceBadgeRunOn]}>
-                            <Text style={[styles.runningFeedSourceBadgeText, isRunOnWorkout && styles.runningFeedSourceBadgeTextRunOn]}>
-                              {workout.sourceLabel || 'RunOn'}
-                            </Text>
-                          </View>
-                        </View>
-                        <Text style={styles.runningFeedItemTime}>{timeLabel}</Text>
+                      <View style={ts.feedHead}>
+                        <Text style={ts.feedWhen} numberOfLines={1}>
+                          {[dateLabel, timeLabel].filter(Boolean).join(' · ')}
+                        </Text>
+                        {isRunOnLocalWorkout && (
+                          <TouchableOpacity
+                            style={ts.feedMore}
+                            onPress={() => confirmDeleteWorkout(workout)}
+                            accessibilityRole="button"
+                            accessibilityLabel="기록 삭제"
+                          >
+                            <Ionicons name="ellipsis-horizontal" size={20} color={colors.TEXT_SECONDARY} />
+                          </TouchableOpacity>
+                        )}
                       </View>
 
-                      <View style={styles.runningFeedStatRow}>
-                        <View style={styles.runningFeedStatItem}>
-                          <Text style={styles.runningFeedStatLabel}>Distance</Text>
-                          <Text style={styles.runningFeedStatValue}>{workout.distance}</Text>
+                      <View style={ts.feedChips}>
+                        <View style={[ts.feedChip, isRunOnWorkout && ts.feedChipRunOn]}>
+                          <Text style={[ts.feedChipText, isRunOnWorkout && ts.feedChipTextRunOn]}>
+                            {workout.sourceLabel || 'RunOn'}
+                          </Text>
                         </View>
-                        <View style={styles.runningFeedStatItem}>
-                          <Text style={styles.runningFeedStatLabel}>Pace</Text>
-                          <Text style={styles.runningFeedStatValue}>{workout.pace}</Text>
-                        </View>
-                        <View style={styles.runningFeedStatItem}>
-                          <Text style={styles.runningFeedStatLabel}>Time</Text>
-                          <Text style={styles.runningFeedStatValue}>{workout.duration}</Text>
-                        </View>
+                        {effortLevel !== null && (
+                          <View style={ts.feedChip}>
+                            <View style={[ts.feedChipDot, { backgroundColor: EFFORT_COLORS[effortLevel] || colors.PRIMARY }]} />
+                            <Text style={ts.feedChipText}>강도 {effortLevel}/10</Text>
+                          </View>
+                        )}
                       </View>
 
                       {Array.isArray(workout.routeCoordinates) && workout.routeCoordinates.length >= 2 && (
-                        <View style={styles.runningFeedMapWrapper}>
+                        <View style={ts.feedMap}>
                           <RouteMapSnapshot
                             coordinates={workout.routeCoordinates}
                             workoutId={workout.id}
+                            // 카드 안쪽 폭과 같아야 경로가 가운데 온다: 목록 여백 32 + 카드 테두리 2 + 지도 여백 32
+                            width={Dimensions.get('window').width - 66}
                           />
                         </View>
                       )}
 
-                      <View style={styles.runningFeedFooter}>
-                        <View style={styles.runningFeedActionButtons}>
-                          <TouchableOpacity
-                            style={styles.runningFeedIconButton}
-                            onPress={() => handleFeedLikePress(workout)}
-                          >
-                            <Ionicons
-                              name={effortLevel !== null ? 'heart' : 'heart-outline'}
-                              size={22}
-                              color={colors.TEXT}
-                            />
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={styles.runningFeedIconButton}
-                            onPress={() => handleFeedMemoPress(workout)}
-                          >
-                            <Ionicons
-                              name={savedMemo ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
-                              size={22}
-                              color={colors.TEXT}
-                            />
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={styles.runningFeedIconButton}
-                            onPress={() => handleFeedSharePress(workout)}
-                          >
-                            <Ionicons name="share-social-outline" size={22} color={colors.TEXT} />
-                          </TouchableOpacity>
-                        </View>
+                      <View style={ts.feedStats}>
+                        {[
+                          { label: '거리', value: workout.distance },
+                          { label: '페이스', value: workout.pace },
+                          { label: '시간', value: workout.duration },
+                        ].map((stat) => (
+                          <View key={stat.label} style={ts.feedStat}>
+                            <Text style={ts.feedStatValue} numberOfLines={1} adjustsFontSizeToFit>{stat.value}</Text>
+                            <Text style={ts.feedStatLabel}>{stat.label}</Text>
+                          </View>
+                        ))}
                       </View>
 
-                      {expandedEffortWorkoutId === workout.id && (
-                        <View style={styles.runningFeedEffortContainer}>
-                          <View style={styles.runningFeedEffortHeader}>
-                            <Text style={styles.runningFeedEffortTitle}>훈련 강도</Text>
-                            <Text style={styles.runningFeedEffortValue}>{effortLevel ?? 0}/10</Text>
+                      {/* 저장한 메모는 접혀 있어도 보인다 */}
+                      {!!savedMemo && !isMemoOpen && (
+                        <Text style={ts.feedMemo}>{savedMemo}</Text>
+                      )}
+
+                      {isEffortOpen && (
+                        <View style={ts.feedPanel}>
+                          <View style={ts.feedPanelHead}>
+                            <Text style={ts.feedPanelTitle}>오늘 훈련 강도는 어땠나요?</Text>
+                            <Text style={ts.feedPanelValue}>{effortLevel ?? 0} / 10</Text>
                           </View>
-                          <View style={styles.runningFeedEffortScaleRow}>
+                          <View style={ts.feedEffortRow}>
                             {Array.from({ length: 11 }).map((_, level) => {
                               const isActive = effortLevel !== null && level <= effortLevel;
-                              const activeColor = EFFORT_COLORS[level] || colors.PRIMARY;
                               return (
                                 <TouchableOpacity
                                   key={`${workout.id}-effort-${level}`}
-                                  style={styles.runningFeedEffortTapArea}
+                                  style={ts.feedEffortTap}
                                   onPress={() => handleEffortSelect(workout.id, level)}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`강도 ${level}`}
                                 >
                                   <View
                                     style={[
-                                      styles.runningFeedEffortBar,
-                                      isActive
-                                        ? { backgroundColor: activeColor, borderColor: activeColor }
-                                        : styles.runningFeedEffortBarInactive,
+                                      ts.feedEffortBar,
+                                      isActive && { backgroundColor: EFFORT_COLORS[level] || colors.PRIMARY },
                                     ]}
                                   />
                                 </TouchableOpacity>
                               );
                             })}
                           </View>
-                          <View style={styles.runningFeedEffortLabels}>
-                            <Text style={styles.runningFeedEffortLabelText}>0</Text>
-                            <Text style={styles.runningFeedEffortLabelText}>10</Text>
+                          <View style={ts.feedEffortLabels}>
+                            <Text style={ts.feedEffortLabel}>가벼움</Text>
+                            <Text style={ts.feedEffortLabel}>보통</Text>
+                            <Text style={ts.feedEffortLabel}>최대</Text>
                           </View>
                         </View>
                       )}
 
-                      {expandedMemoWorkoutId === workout.id && (
-                        <View style={styles.runningFeedMemoContainer}>
+                      {isMemoOpen && (
+                        <View style={ts.feedPanel}>
                           <TextInput
-                            style={styles.runningFeedMemoInput}
+                            style={ts.feedMemoInput}
                             placeholder="메모를 입력하세요"
-                            placeholderTextColor="#77777D"
+                            placeholderTextColor={colors.TEXT_SECONDARY}
                             multiline
                             value={memoDraftMap?.[workout.id] ?? savedMemo}
                             onChangeText={(text) => handleMemoDraftChange(workout.id, text)}
                           />
-                          <View style={styles.runningFeedMemoFooter}>
-                            <Text style={styles.runningFeedMemoHint}>로컬에 저장됩니다</Text>
+                          <View style={ts.feedPanelHead}>
+                            <Text style={ts.feedEffortLabel}>이 기기에만 저장돼요</Text>
                             <TouchableOpacity
-                              style={styles.runningFeedMemoSaveButton}
+                              style={ts.feedMemoSave}
                               onPress={() => handleFeedMemoSave(workout.id)}
+                              accessibilityRole="button"
                             >
-                              <Text style={styles.runningFeedMemoSaveButtonText}>저장</Text>
+                              <Text style={ts.feedMemoSaveText}>저장</Text>
                             </TouchableOpacity>
                           </View>
                         </View>
                       )}
+
+                      <View style={ts.feedActions}>
+                        {[
+                          { label: '강도', icon: 'speedometer-outline', on: isEffortOpen, onPress: () => handleFeedLikePress(workout) },
+                          { label: '메모', icon: 'create-outline', on: isMemoOpen, onPress: () => handleFeedMemoPress(workout) },
+                          { label: '공유', icon: 'share-outline', on: false, onPress: () => handleFeedSharePress(workout) },
+                        ].map((action) => (
+                          <TouchableOpacity
+                            key={action.label}
+                            style={ts.feedAction}
+                            onPress={action.onPress}
+                            accessibilityRole="button"
+                          >
+                            <Ionicons
+                              name={action.icon}
+                              size={18}
+                              color={action.on ? colors.TEXT : colors.TEXT_SECONDARY_STRONG}
+                            />
+                            <Text style={[ts.feedActionText, action.on && ts.feedActionTextOn]}>{action.label}</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
                     </TouchableOpacity>
                   );
                 })}
@@ -1568,6 +1489,20 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
 
 
       </ScrollView>
+
+      {/* 떠 있는 모임 만들기 버튼 */}
+      {mainMode === 'group' && !isEmptyWithCreateButton && (
+        <TouchableOpacity
+          style={[ts.fab, { bottom: tabBarSpace + 12 }]}
+          onPress={handleCreateEvent}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="모임 만들기"
+        >
+          <Ionicons name="add" size={20} color={colors.ON_PRIMARY} />
+          <Text style={ts.fabText}>모임 만들기</Text>
+        </TouchableOpacity>
+      )}
 
       {/* 러닝매너 작성 모달창 */}
       <Modal
@@ -1669,35 +1604,17 @@ const ScheduleScreen = ({ navigation, route, onMyCreatedScreenEnter, onCreateMee
   );
 };
 
-const ScheduleCard = ({ event, onEdit, onDelete, onPress, onEndedLongPress, isCreatedByMe = false, showOrganizerInfo = false, cardIndex, showJoinButton = true, isEnded = false, hasRatingNotification = false, hasMeetingNotification = false, navigation, user, onMeetingCardRef, onMeetingCardMenuRef }) => {
-  const { colors } = useTheme();
+const ScheduleCard = ({ event, onEdit, onDelete, onPress, onEndedLongPress, isCreatedByMe = false, showOrganizerInfo = false, cardIndex, showJoinButton = true, isEnded = false, isLast = false, hasRatingNotification = false, hasMeetingNotification = false, navigation, user }) => {
+  const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const ts = useMemo(() => createTabStyles(colors, isDark), [colors, isDark]);
   const [showActionModal, setShowActionModal] = useState(false);
-  const [buttonLayout, setButtonLayout] = useState(null);
-  const [cardLayout, setCardLayout] = useState(null);
-  const [modalPosition, setModalPosition] = useState({ top: 0, right: 16 });
   const [isButtonPressed, setIsButtonPressed] = useState(false);
   const [isEvaluationCompleted, setIsEvaluationCompleted] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const actionModalBackdropOpacity = useRef(new Animated.Value(0)).current;
   const actionSheetTranslateY = useRef(new Animated.Value(300)).current;
   
-  // ref 상태들
-  const [meetingCardRef, setMeetingCardRef] = useState(null);
-  const [meetingCardMenuRef, setMeetingCardMenuRef] = useState(null);
-  
-  // ref 설정을 위한 useEffect
-  useEffect(() => {
-    if (onMeetingCardRef) {
-      onMeetingCardRef(meetingCardRef);
-    }
-  }, [meetingCardRef, onMeetingCardRef]);
-  
-  useEffect(() => {
-    if (onMeetingCardMenuRef) {
-      onMeetingCardMenuRef(meetingCardMenuRef);
-    }
-  }, [meetingCardMenuRef, onMeetingCardMenuRef]);
 
   useEffect(() => {
     if (showActionModal) {
@@ -1900,33 +1817,6 @@ const ScheduleCard = ({ event, onEdit, onDelete, onPress, onEndedLongPress, isCr
     }
   };
 
-  const getDifficultyColor = (difficulty) => {
-    const colorMap = {
-      '초급': '#C9CD8F',
-      '중급': '#DAE26F',
-      '고급': '#EEFF00',
-    };
-    return colorMap[difficulty] || '#666666';
-  };
-
-  const parseHashtags = (hashtagString) => {
-    if (!hashtagString || !hashtagString.trim()) return [];
-    
-    // #으로 시작하는 해시태그들을 추출
-    const hashtags = hashtagString
-      .split(/\s+/) // 공백으로 분리
-      .filter(tag => tag.startsWith('#') && tag.length > 1) // #으로 시작하고 길이가 1보다 큰 것만
-      .map(tag => {
-        // 모든 #을 제거하고 하나의 #만 추가
-        const cleanTag = tag.replace(/[^#\w가-힣]/g, ''); // 특수문자 제거 (한글, 영문, 숫자, # 만 허용)
-        const tagWithoutHash = cleanTag.replace(/^#+/, ''); // 앞의 모든 # 제거
-        return `#${tagWithoutHash}`; // 하나의 #만 추가
-      })
-      .slice(0, 5); // 최대 5개까지만
-    
-    return hashtags;
-  };
-
   const formatDateWithoutYear = (dateString) => {
     if (!dateString) return '';
     
@@ -2043,166 +1933,95 @@ const ScheduleCard = ({ event, onEdit, onDelete, onPress, onEndedLongPress, isCr
     setTimeout(() => setIsButtonPressed(false), 100);
   };
 
+  const start = parseEventStart(event);
+  const participantCount = getEventParticipantCount(event);
+  const fallbackDate = event.date ? formatDateWithoutYear(`${event.date}`) : '날짜 없음';
+  const whenLabel = isEnded
+    ? (start ? formatMyEventDate(start) : fallbackDate)
+    : (start ? formatMyEventWhen(start) : `${fallbackDate} ${event.time || ''}`.trim());
+  // D-day 는 아직 시작하지 않은 모임에만
+  const ddayLabel = !isEnded && start && start.getTime() > Date.now() ? formatDdayLabel(start) : null;
+  const subLabel = (isEnded
+    ? [event.location, `${participantCount}명 참여`]
+    : [
+        event.location,
+        event.distance ? `${event.distance}km` : null,
+        event.maxParticipants ? `${participantCount}/${event.maxParticipants}명` : `${participantCount}명`,
+      ]
+  ).filter(Boolean).join(' · ');
+  const canManage = isCreatedByMe && typeof onEdit === 'function' && typeof onDelete === 'function';
+
   return (
-    <TouchableOpacity 
-      ref={setMeetingCardMenuRef}
-      style={[
-        styles.eventCard,
-        isEnded && isEvaluationCompleted && styles.eventCardCompleted
-      ]}
+    <TouchableOpacity
+      style={[ts.row, isLast && ts.rowLast]}
       onPress={handleCardPress}
       onLongPress={isEnded && typeof onEndedLongPress === 'function' ? () => onEndedLongPress(event) : undefined}
       delayLongPress={isEnded && typeof onEndedLongPress === 'function' ? 450 : undefined}
       activeOpacity={0.8}
-      onLayout={(event) => {
-        const { x, y, width, height } = event.nativeEvent.layout;
-        setCardLayout({ x, y, width, height });
-      }}
     >
-      {(hasRatingNotification || hasMeetingNotification) && (
-        <View style={styles.cardTopNotificationBadge} />
-      )}
-      {/* 제목과 난이도, 메뉴 버튼 */}
-      <View style={styles.titleRow}>
-        <View style={styles.titleWithDifficulty}>
-          <Text style={styles.eventTitle}>{event.title}</Text>
-          {event.difficulty && (
-            <View style={[styles.difficultyBadge, { 
-              backgroundColor: 'transparent',
-              borderWidth: 1,
-              borderColor: getDifficultyColor(event.difficulty),
-              marginLeft: 12
-            }]}> 
-              <Text style={[styles.difficultyText, { color: getDifficultyColor(event.difficulty) }]}>{event.difficulty}</Text>
-            </View>
-          )}
-        </View>
-        <View style={styles.titleRightSection}>
-          {isCreatedByMe && !isEnded ? (
-            <TouchableOpacity 
-              ref={setMeetingCardRef}
-              onPress={() => {
-                setIsButtonPressed(true);
-                setShowActionModal(true);
-              }} 
-              style={styles.actionButton}
-              onLayout={(event) => {
-                const { x, y, width, height } = event.nativeEvent.layout;
-                setButtonLayout({ x, y, width, height });
-                // 모달 위치 계산
-                event.target.measure((fx, fy, width, height, px, py) => {
-                  setModalPosition({
-                    top: py + height + 8,
-                    right: 16,
-                  });
-                });
-              }}
-            >
-              <Ionicons name="ellipsis-horizontal" size={20} color={colors.TEXT_SECONDARY} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-      </View>
-
-      {/* 위치와 날짜/시간을 한 줄로 배치 */}
-      <View style={styles.locationDateTimeRow}>
-        {/* 위치 */}
-        <View style={styles.infoRow}>
-          <Ionicons name="location-outline" size={16} color={colors.PRIMARY} />
-          <Text style={styles.infoText}>{event.location}</Text>
-        </View>
-
-        {/* 날짜/시간 */}
-        <View style={styles.infoRow}>
-          <Ionicons name="time-outline" size={16} color={colors.PRIMARY} />
-          <Text style={styles.infoText}>
-            {event.date ? formatDateWithoutYear(event.date) : '날짜 없음'} {event.time || '시간 없음'}
-          </Text>
-        </View>
-      </View>
-
-      {/* 거리/페이스 통계 */}
-      <View style={styles.statsContainer}>
-        <View style={styles.statItem}>
-          <Text style={styles.statValue}>{event.distance ? `${event.distance}km` : '5km'}</Text>
-        </View>
-        <View style={styles.dividerContainer}>
-          <View style={styles.statDivider} />
-        </View>
-        <View style={styles.statItem}>
-          <Text style={styles.statValue}>{event.pace || '6:00-7:00'}</Text>
-        </View>
-      </View>
-
-      {/* 태그들 */}
-      {event.hashtags && parseHashtags(event.hashtags).length > 0 && (
-        <View style={styles.tagsContainer}>
-          {parseHashtags(event.hashtags).map((hashtag, index) => (
-            <View key={index} style={styles.tag}>
-              <Text style={styles.tagText}>{hashtag}</Text>
-            </View>
-          ))}
-        </View>
-      )}
-
-      {/* 하단 정보 */}
-      <View style={styles.footer}>
-        <View style={styles.organizerInfo}>
-          <View style={styles.organizerAvatar}>
-            {event.organizerImage && !event.organizerImage.startsWith('file://') ? (
-              <Image 
-                source={{ uri: event.organizerImage }} 
-                style={styles.organizerAvatarImage}
-              />
-            ) : (
-              <Ionicons name="person" size={14} color="#ffffff" />
-            )}
+      <View>
+        {event.imageUrl ? (
+          <Image source={{ uri: event.imageUrl }} style={ts.rowThumb} resizeMode="cover" />
+        ) : (
+          <View style={[ts.rowThumb, ts.rowThumbPlaceholder]}>
+            <Ionicons name="walk-outline" size={24} color={colors.TEXT_SECONDARY} />
           </View>
-          <Text style={styles.organizerName}>
-            {event.organizer || '호스트'}
-          </Text>
-        </View>
+        )}
+        {(hasRatingNotification || hasMeetingNotification) && <View style={ts.rowDot} />}
+      </View>
 
-        <View style={styles.rightSection}>
-          {isEnded ? (
-            isEvaluationCompleted ? (
-              <View style={styles.completedSection}>
-                <View style={[styles.evaluationCompletedButton, styles.evaluationCompletedButtonBright]}>
-                  <Ionicons name="checkmark-circle" size={16} color={colors.PRIMARY} />
-                  <Text style={styles.evaluationCompletedButtonText}>러닝매너 작성완료</Text>
-                </View>
-                <TouchableOpacity 
-                  style={styles.shareButton}
-                  onPress={() => handleSharePress(event)}
-                >
-                  <Ionicons name="share-outline" size={18} color={colors.TEXT_SECONDARY} />
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <TouchableOpacity 
-                style={styles.evaluationButton}
-                onPress={() => handleEvaluationPress(event)}
-              >
-                <Ionicons name="heart" size={16} color="#000000" />
-                <Text style={styles.evaluationButtonText}>러닝매너 작성하기</Text>
-              </TouchableOpacity>
-            )
-          ) : (
-            // 일반 모임일 때는 참여자 정보 표시
-            <View style={styles.rightInfoRow}>
-              <TouchableOpacity style={styles.shareMeetingLinkButton} onPress={handleShareMeetingLink}>
-                <Text style={styles.shareMeetingLinkButtonText}>모임공유</Text>
-              </TouchableOpacity>
-              {(event.participants || event.maxParticipants) && (
-                <Text style={styles.participantInfo}>
-                  참여자 {Array.isArray(event.participants) ? event.participants.length : (event.participants || 0)}
-                  {event.maxParticipants ? `/${event.maxParticipants}` : ' (제한 없음)'}
-                </Text>
-              )}
+      <View style={ts.rowBody}>
+        <View style={ts.rowWhenLine}>
+          <Text style={ts.rowWhen} numberOfLines={1}>{whenLabel}</Text>
+          {!!ddayLabel && (
+            <View style={ts.ddayChip}>
+              <Text style={ts.ddayChipText}>{ddayLabel}</Text>
             </View>
           )}
         </View>
+        <Text style={ts.rowTitle} numberOfLines={1}>{event.title}</Text>
+        <Text style={ts.rowSub} numberOfLines={1}>{subLabel}</Text>
       </View>
+
+      {isEnded ? (
+        isEvaluationCompleted ? (
+          <View style={ts.rowActions}>
+            <View style={[ts.rowButton, ts.rowButtonDone]}>
+              <Text style={[ts.rowButtonText, ts.rowButtonDoneText]}>작성 완료</Text>
+            </View>
+            <TouchableOpacity
+              style={ts.rowIconButton}
+              onPress={() => handleSharePress(event)}
+              hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="러닝 기록 공유"
+            >
+              <Ionicons name="share-outline" size={18} color={colors.TEXT_SECONDARY} />
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <TouchableOpacity
+            style={ts.rowButton}
+            onPress={() => handleEvaluationPress(event)}
+            accessibilityRole="button"
+          >
+            <Text style={ts.rowButtonText}>러닝매너 작성</Text>
+          </TouchableOpacity>
+        )
+      ) : (
+        <TouchableOpacity
+          style={ts.rowIconButton}
+          onPress={() => {
+            setIsButtonPressed(true);
+            setShowActionModal(true);
+          }}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel="모임 메뉴"
+        >
+          <Ionicons name="ellipsis-horizontal" size={20} color={colors.TEXT_SECONDARY} />
+        </TouchableOpacity>
+      )}
 
       {/* 액션 모달 */}
       <Modal
@@ -2229,18 +2048,28 @@ const ScheduleCard = ({ event, onEdit, onDelete, onPress, onEndedLongPress, isCr
             ]}
           >
             <View style={styles.bottomModal}>
-              <TouchableOpacity 
-                style={styles.bottomMenuItem} 
-                onPress={handleEditAction}
+              <TouchableOpacity
+                style={styles.bottomMenuItem}
+                onPress={() => closeActionModal(() => handleShareMeetingLink())}
               >
-                <Text style={styles.bottomMenuItemText}>수정</Text>
+                <Text style={styles.bottomMenuItemText}>모임 링크 복사</Text>
               </TouchableOpacity>
-              <TouchableOpacity 
-                style={styles.bottomMenuItem} 
-                onPress={handleDeleteAction}
-              >
-                <Text style={[styles.bottomMenuItemText, styles.bottomMenuItemTextDelete]}>삭제</Text>
-              </TouchableOpacity>
+              {canManage && (
+                <>
+                  <TouchableOpacity
+                    style={styles.bottomMenuItem}
+                    onPress={handleEditAction}
+                  >
+                    <Text style={styles.bottomMenuItemText}>수정</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.bottomMenuItem}
+                    onPress={handleDeleteAction}
+                  >
+                    <Text style={[styles.bottomMenuItemText, styles.bottomMenuItemTextDelete]}>삭제</Text>
+                  </TouchableOpacity>
+                </>
+              )}
               <View style={styles.bottomModalSeparator} />
               <TouchableOpacity 
                 style={styles.bottomMenuItem} 
@@ -2281,6 +2110,9 @@ const ScheduleCard = ({ event, onEdit, onDelete, onPress, onEndedLongPress, isCr
 // 확정된 모임 장소 마커 색 (시스템 레드). 미확정 중앙 핀의 시안 PRIMARY와 대비되도록
 // 의도적으로 고정색을 쓴다 — 라이트/다크 어느 쪽에서도 "확정" 신호가 같아야 한다.
 const CONFIRMED_MARKER_COLOR = '#FF3B30';
+
+// 모임 제목 최대 글자 수 (카드에서 두 줄을 넘지 않도록)
+const TITLE_MAX_LENGTH = 30;
 
 // 지도 중심이 확정 마커와 "겹쳤다"고 볼 기준 — 현재 보이는 범위의 4% 이내
 // (지도 높이 420px 기준 약 17px. 살짝만 끌어도 중앙 핀이 다시 나타난다)
@@ -2457,6 +2289,12 @@ const InlineMapComponent = React.memo(({
             </TouchableOpacity>
           </View>
         )}
+        {markerCoord && (
+          <View style={styles.locationConfirmedBadge} pointerEvents="none">
+            <Ionicons name="checkmark-circle" size={14} color={colors.SUCCESS} />
+            <Text style={styles.locationConfirmedBadgeText}>장소 확정됨</Text>
+          </View>
+        )}
 
         <TouchableOpacity
           style={styles.currentLocationButton}
@@ -2471,9 +2309,12 @@ const InlineMapComponent = React.memo(({
 });
 
 const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
+  const fs = useMemo(() => createFlowStyles(colors, isDark), [colors, isDark]);
+  // 입력 중인 칸 (테두리 강조용)
+  const [focusedField, setFocusedField] = useState(null);
   const { user, updateUserProfile } = useAuth();
   const [currentStep, setCurrentStep] = useState(1);
   // 하단 고정 버튼(이전/다음) 영역의 실제 높이. 콘텐츠가 그 뒤에 가려지지 않도록 스크롤 하단 여백으로 쓴다.
@@ -2532,10 +2373,14 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
     if (editingEvent?.date) {
       return editingEvent.date;
     }
-    // 기본값: 내일 날짜를 ISO 문자열로 설정
+    // 기본값: 내일 날짜
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
-    return tomorrow.toISOString().split('T')[0];
+    // 로컬 기준 YYYY-MM-DD (toISOString은 UTC로 바꿔 하루 밀릴 수 있다)
+    const y = tomorrow.getFullYear();
+    const m = String(tomorrow.getMonth() + 1).padStart(2, '0');
+    const d = String(tomorrow.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
   });
   const [time, setTime] = useState(() => {
     if (editingEvent?.time) {
@@ -2843,22 +2688,30 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
   // 마커를 찍은 뒤 화면이 강제로 끌려내려가 수동 스크롤을 방해해서 삭제함.
   // 상세 위치 입력칸은 사용자가 직접 스크롤해서 접근.
 
-  const handleInputFocus = () => {
-    // 키보드 이벤트에서 이미 스크롤 처리하므로 여기서는 별도 처리 없음
-  };
-
-  const handleInputBlur = () => {
-    // 키보드 이벤트에서 이미 스크롤 처리하므로 여기서는 별도 처리 없음
-  };
-
   const eventTypes = [
-    { name: '모닝러닝', emoji: '🌅', popular: true },
-    { name: '저녁러닝', emoji: '🌃', popular: true },
-    { name: 'LSD', emoji: '🏃‍♀️', popular: false },
-    { name: '인터벌 훈련', emoji: '⚡', popular: false },
-    { name: '슬로우 조깅', emoji: '🐌', popular: false },
-    { name: '소셜 러닝', emoji: '👥', popular: false },
+    { name: '모닝러닝' },
+    { name: '저녁러닝' },
+    { name: 'LSD' },
+    { name: '인터벌 훈련' },
+    { name: '슬로우 조깅' },
+    { name: '소셜 러닝' },
   ];
+
+  // 고른 날짜·시간이 이미 지났는지 (형식을 읽을 수 없으면 막지 않는다)
+  const isSelectedDateTimePast = () => {
+    // 수정 모드에서 날짜·시간을 건드리지 않았다면 그대로 통과
+    if (editingEvent && dateString === editingEvent.date && timeString === editingEvent.time) {
+      return false;
+    }
+    const timeMatch = (timeString || '').match(/(오전|오후)\s*(\d+):(\d+)/);
+    const [year, month, day] = (dateString || '').split('-').map(Number);
+    if (!timeMatch || !year || !month || !day) return false;
+    let hour = parseInt(timeMatch[2], 10);
+    const minute = parseInt(timeMatch[3], 10);
+    if (timeMatch[1] === '오후' && hour !== 12) hour += 12;
+    if (timeMatch[1] === '오전' && hour === 12) hour = 0;
+    return new Date(year, month - 1, day, hour, minute, 0, 0).getTime() < Date.now();
+  };
 
   const difficulties = [
     { name: '초급', description: '편안한 페이스' },
@@ -3023,6 +2876,14 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
         Alert.alert(
           '상세 위치 설명을 입력해주세요',
           '지도에 표시한 빨간 마커의 구체적인 위치를 설명해주세요.',
+          [{ text: '확인', style: 'default' }]
+        );
+        return;
+      }
+      if (isSelectedDateTimePast()) {
+        Alert.alert(
+          '이미 지난 시간이에요',
+          '모임 날짜와 시간을 지금 이후로 다시 정해주세요.',
           [{ text: '확인', style: 'default' }]
         );
         return;
@@ -3209,22 +3070,23 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
     await onEventCreated(newEvent);
   };
 
-  const formatDate = (dateString) => {
-    if (!dateString) return '날짜 선택';
-    const date = new Date(dateString);
-    const today = new Date();
-    const tomorrow = new Date(today);
-    tomorrow.setDate(today.getDate() + 1);
-    
-    if (date.toDateString() === today.toDateString()) {
-      return '오늘';
-    } else if (date.toDateString() === tomorrow.toDateString()) {
-      return '내일';
-    } else {
-      return `${date.getMonth() + 1}월 ${date.getDate()}일 (${['일', '월', '화', '수', '목', '금', '토'][date.getDay()]})`;
-    }
+  // 로컬 시간대 기준 YYYY-MM-DD (toISOString의 UTC 변환으로 날짜가 하루 밀리는 문제 방지)
+  const toLocalDateString = (d) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
   };
 
+  const toDisplayTimeString = (d) => {
+    const hours = d.getHours();
+    const minutes = d.getMinutes();
+    const ampm = hours >= 12 ? '오후' : '오전';
+    const displayHours = hours % 12 || 12;
+    return `${ampm} ${displayHours}:${minutes.toString().padStart(2, '0')}`;
+  };
+
+  // 스크롤 중에는 작업용 값(date/time)만 갱신하고, 확정은 '확인'에서 처리 → '취소' 시 되돌릴 수 있게
   const handleDateChange = React.useCallback((event, selectedDate) => {
     // Android는 네이티브 다이얼로그라 onChange에서 직접 닫는다 (확인/취소 버튼 없음)
     if (Platform.OS === 'android') {
@@ -3233,8 +3095,8 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
     }
     if (selectedDate) {
       setDate(selectedDate);
-      const dateStr = selectedDate.toISOString().split('T')[0];
-      setDateString(dateStr);
+      // 로컬 기준 날짜 (toISOString은 UTC로 바꿔 하루 밀릴 수 있다)
+      setDateString(toLocalDateString(selectedDate));
     }
   }, []);
 
@@ -3368,7 +3230,7 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
     if (minSeconds > 0 && maxSeconds > 0 && minSeconds > maxSeconds) {
       Alert.alert(
         '페이스 입력 오류',
-        '최대빠르기는 최소빠르기보다 빨라야 합니다.\n(더 작은 숫자가 더 빠른 페이스입니다)',
+        '가장 빠른 페이스는 가장 느린 페이스보다 빨라야 합니다.\n(더 작은 숫자가 더 빠른 페이스입니다)',
         [{ text: '확인' }]
       );
       return false;
@@ -3437,11 +3299,11 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
 
   // 장소 선택 렌더링 (인라인 드롭다운 방식)
   const renderLocationSelection = () => (
-    <View style={styles.inputGroup}>
-      <Text style={styles.inputLabel}>장소 선택</Text>
+    <View>
+      {renderLabel('모임 장소', { required: true, hint: '지도를 움직여 핀을 맞추고 눌러주세요' })}
 
       {/* 주소·장소명 검색 — 입력한 위치로 지도를 이동시킨다 */}
-      <View style={styles.locationSearchContainer}>
+      <View style={[styles.locationSearchContainer, { marginTop: 0 }]}>
         <Ionicons name="search" size={18} color={colors.TEXT_SECONDARY} />
         <TextInput
           style={[
@@ -3469,7 +3331,7 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
           activeOpacity={0.8}
         >
           {isSearchingLocation ? (
-            <ActivityIndicator size="small" color="#000000" />
+            <ActivityIndicator size="small" color={colors.ON_PRIMARY} />
           ) : (
             <Text style={styles.locationSearchButtonText}>검색</Text>
           )}
@@ -3487,61 +3349,55 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
         </View>
       )}
 
-      {/* 3단계: 선택된 장소 정보 및 지도 */}
+      {/* 지도 - 상태 변경 격리 */}
       <View style={styles.selectedLocationSection}>
-
-        {/* 카카오맵 표시 - 상태 변경 격리 */}
         {memoizedInlineMap}
-          
-          {/* 상세 위치 입력칸 */}
-          {hasCustomMarker && (
-            <View style={[styles.customLocationInputGroup]}>
-              <View style={styles.customLocationHeader}>
-                <Ionicons name="location" size={16} color="#3AF8FF" />
-                <Text style={styles.customLocationLabel}>상세 위치 설명</Text>
-                <View style={styles.customMarkerIndicator}>
-                  <Text style={styles.customMarkerIndicatorText}>📍 빨간 마커</Text>
-                </View>
-              </View>
-              <TextInput
-                ref={customLocationInputRef}
-                style={styles.customLocationInput}
-                value={customLocation}
-                onChangeText={(text) => {
-                  setCustomLocation(text);
-                }}
-                placeholder="예: 뚝섬한강공원 2번 출입구 근처"
-                placeholderTextColor="#666666"
-                returnKeyType="done"
-                blurOnSubmit={true}
-                multiline={true}
-                numberOfLines={2}
-                onFocus={() => {
-                  // 키보드가 나타나면 자동으로 스크롤
-                  if (scrollViewRef.current) {
-                    setTimeout(() => {
-                      // 상세 위치 입력칸이 키보드 위에 보이도록 스크롤
-                      const scrollY = 450; // 더 큰 지도를 고려한 상세 위치 입력칸이 키보드 위에 잘 보이는 위치
-                      if (scrollViewRef.current) {
-                        scrollViewRef.current.scrollTo({
-                          y: scrollY,
-                          animated: true,
-                        });
-                      }
-                    }, 300); // 키보드 애니메이션 후 스크롤
-                  }
-                }}
-                onLayout={(event) => {
-                  const layout = event.nativeEvent.layout;
-                  setCustomLocationInputLayout(layout);
-                }}
-              />
-              <Text style={styles.customLocationHint}>
-                지도에 표시한 빨간 마커의 구체적인 위치를 설명해주세요
-              </Text>
-            </View>
-          )}
-        </View>
+
+        {/* 상세 위치 입력칸 — 장소를 확정하면 나타난다 */}
+        {hasCustomMarker && (
+          <View>
+            {renderLabel('상세 위치 설명', { required: true })}
+            <TextInput
+              ref={customLocationInputRef}
+              style={[fs.input, fs.inputTwoLines, focusedField === 'customLocation' && fs.inputFocused]}
+              value={customLocation}
+              onChangeText={(text) => {
+                setCustomLocation(text);
+              }}
+              placeholder="예: 뚝섬한강공원 2번 출입구 근처"
+              placeholderTextColor={colors.TEXT_SECONDARY}
+              returnKeyType="done"
+              blurOnSubmit={true}
+              multiline={true}
+              numberOfLines={2}
+              onBlur={() => setFocusedField(null)}
+              onFocus={() => {
+                setFocusedField('customLocation');
+                // 키보드가 나타나면 자동으로 스크롤
+                if (scrollViewRef.current) {
+                  setTimeout(() => {
+                    // 상세 위치 입력칸이 키보드 위에 보이도록 스크롤
+                    const scrollY = 450; // 더 큰 지도를 고려한 상세 위치 입력칸이 키보드 위에 잘 보이는 위치
+                    if (scrollViewRef.current) {
+                      scrollViewRef.current.scrollTo({
+                        y: scrollY,
+                        animated: true,
+                      });
+                    }
+                  }, 300); // 키보드 애니메이션 후 스크롤
+                }
+              }}
+              onLayout={(event) => {
+                const layout = event.nativeEvent.layout;
+                setCustomLocationInputLayout(layout);
+              }}
+            />
+            <Text style={fs.hint}>
+              지도에 표시한 빨간 마커의 구체적인 위치를 설명해주세요
+            </Text>
+          </View>
+        )}
+      </View>
     </View>
   );
 
@@ -3608,7 +3464,7 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
     if (isLocationLoading) {
       return (
         <View style={styles.locationErrorContainer}>
-          <Ionicons name="locate-outline" size={32} color="#3AF8FF" />
+          <Ionicons name="locate-outline" size={32} color={colors.TEXT_SECONDARY} />
           <Text style={styles.locationLoadingText}>현재 위치를 불러오는 중...</Text>
         </View>
       );
@@ -3629,150 +3485,187 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
     }
 
     return (
-      <React.Fragment>
-        <View style={styles.mapGuideSection}>
-          <View style={styles.mapGuideTextContainer}>
-            <Text style={styles.requiredMark}>*</Text>
-            <Text style={styles.mapGuideText}>지도를 움직여 원하는 모임 장소를 정하고 클릭하세요!</Text>
-          </View>
-        </View>
-        <InlineMapComponent
-          key={`map-${selectedLocationData.id || selectedLocationData.name || 'custom'}-${selectedLocationData.lat}-${selectedLocationData.lng}`}
-          selectedLocation={selectedLocationData}
-          markerCoord={markerCoordForMap}
-          onCommitCoord={handleCommitCoord}
-          inlineMapRef={inlineMapRef}
-          onCurrentLocationPress={moveToCurrentLocation}
-          mapCenterRef={mapCenterRef}
-        />
-      </React.Fragment>
+      <InlineMapComponent
+        key={`map-${selectedLocationData.id || selectedLocationData.name || 'custom'}-${selectedLocationData.lat}-${selectedLocationData.lng}`}
+        selectedLocation={selectedLocationData}
+        markerCoord={markerCoordForMap}
+        onCommitCoord={handleCommitCoord}
+        inlineMapRef={inlineMapRef}
+        onCurrentLocationPress={moveToCurrentLocation}
+        mapCenterRef={mapCenterRef}
+      />
     );
-  }, [selectedLocationData, markerCoordForMap, handleCommitCoord, moveToCurrentLocation, isLocationLoading, styles]);
+  }, [selectedLocationData, markerCoordForMap, handleCommitCoord, moveToCurrentLocation, isLocationLoading, styles, colors]);
+
+  // 항목 라벨: 왼쪽에 이름(+필수), 오른쪽에 짧은 안내
+  const renderLabel = (text, { required = false, hint = null, first = false } = {}) => (
+    <View style={[fs.labelRow, first && { marginTop: 0 }]}>
+      <Text style={fs.label}>
+        {text}
+        {required && <Text style={fs.required}> 필수</Text>}
+      </Text>
+      {!!hint && <Text style={fs.labelHint} numberOfLines={1}>{hint}</Text>}
+    </View>
+  );
+
+  // 빠른 날짜 칩: 오늘 / 내일 / 이번 토요일 (오늘이 토요일이면 '다음 토요일')
+  const getQuickDateOptions = () => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const tomorrow = new Date(today);
+    tomorrow.setDate(today.getDate() + 1);
+    const daysToSaturday = (6 - today.getDay() + 7) % 7;
+    const saturday = new Date(today);
+    saturday.setDate(today.getDate() + (daysToSaturday === 0 ? 7 : daysToSaturday));
+    return [
+      { label: '오늘', date: today },
+      { label: '내일', date: tomorrow },
+      { label: daysToSaturday === 0 ? '다음 토요일' : '이번 토요일', date: saturday },
+    ];
+  };
+
+  const handleQuickDateSelect = (selected) => {
+    setDate(new Date(selected));
+    setDateString(toLocalDateString(selected));
+  };
+
+  // 날짜 타일에는 '오늘/내일' 대신 실제 날짜를 보여준다 (칩이 이미 오늘/내일을 표시)
+  const formatDateTile = (value) => {
+    if (!value) return '날짜 선택';
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return value;
+    return `${parsed.getMonth() + 1}월 ${parsed.getDate()}일 (${['일', '월', '화', '수', '목', '금', '토'][parsed.getDay()]})`;
+  };
 
   const renderStep1 = () => (
-    <View style={styles.stepContent}>
-      <Text style={styles.stepTitle}>어떤 러닝을 계획하고 계신가요?</Text>
-      <Text style={styles.stepSubtitle}>러닝 유형을 선택해주세요</Text>
-      
-      <View style={styles.eventTypesGrid}>
-        {eventTypes.map((type) => (
-          <TouchableOpacity
-            key={type.name}
-            style={[
-              styles.eventTypeCard,
-              eventType === type.name && styles.eventTypeCardSelected,
-            ]}
-            onPress={() => setEventType(type.name)}
-          >
-            {type.popular && (
-              <View style={styles.popularBadge}>
-                <Text style={styles.popularBadgeText}>인기</Text>
-              </View>
-            )}
-            <Text style={styles.eventTypeName}>{type.name}</Text>
-          </TouchableOpacity>
-        ))}
+    <View>
+      <Text style={fs.question}>어떤 러닝을 계획하고 있나요?</Text>
+
+      <View style={fs.chips}>
+        {eventTypes.map((type) => {
+          const selected = eventType === type.name;
+          return (
+            <TouchableOpacity
+              key={type.name}
+              style={[fs.chip, selected && fs.chipOn]}
+              onPress={() => setEventType(type.name)}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+            >
+              <Text style={[fs.chipText, selected && fs.chipTextOn]}>{type.name}</Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
-      <View style={[styles.inputGroup, styles.titleInputGroup]}>
-                      <Text style={styles.inputLabel}>모임 제목</Text>
-        <TextInput
-          ref={titleInputRef}
-          style={styles.textInput}
-          value={title}
-          onChangeText={setTitle}
-          placeholder="예: 한강 러닝"
-          placeholderTextColor="#666666"
-          returnKeyType="done"
-          blurOnSubmit={true}
-          onFocus={handleInputFocus}
-          onBlur={handleInputBlur}
-          onLayout={(event) => {
-            setInputLayout(event.nativeEvent.layout);
-          }}
-        />
-        <Text style={styles.inputHint}>다른 사람들이 쉽게 찾을 수 있는 제목을 입력해주세요</Text>
-      </View>
+      {renderLabel('모임 사진', { required: true, hint: '목록과 상세에 보여요' })}
+      <TouchableOpacity
+        style={[fs.photoBox, eventImageUri && fs.photoBoxFilled]}
+        onPress={handlePickEventImage}
+        activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityLabel={eventImageUri ? '모임 사진 바꾸기' : '모임 사진 넣기'}
+      >
+        {eventImageUri ? (
+          <>
+            <Image source={{ uri: eventImageUri }} style={styles.eventImagePreview} resizeMode="cover" />
+            <View style={styles.eventImageChangeBadge}>
+              <Ionicons name="camera" size={14} color="#FFFFFF" />
+              <Text style={styles.eventImageChangeText}>사진 바꾸기</Text>
+            </View>
+          </>
+        ) : (
+          <>
+            <Ionicons
+              name="image-outline"
+              size={26}
+              color={isDark ? colors.PRIMARY : colors.TEXT_SECONDARY_STRONG}
+            />
+            <Text style={fs.photoTitle}>사진 넣기</Text>
+            <Text style={fs.photoSub}>모임 장소나 분위기가 보이는 사진</Text>
+          </>
+        )}
+      </TouchableOpacity>
 
-      <View style={[styles.inputGroup, { marginTop: 20 }]}>
-        <Text style={styles.inputLabel}>모임설명</Text>
-        <TextInput
-          style={[styles.textInput, { minHeight: 100, textAlignVertical: 'top' }]}
-          value={description}
-          onChangeText={setDescription}
-          placeholder="모임에 대한 설명을 입력해주세요"
-          placeholderTextColor="#666666"
-          multiline={true}
-          numberOfLines={4}
-          returnKeyType="default"
-          blurOnSubmit={false}
-          onFocus={handleInputFocus}
-          onBlur={handleInputBlur}
-        />
-        <Text style={styles.inputHint}>모임의 목적이나 특징을 자유롭게 작성해주세요</Text>
-      </View>
+      {renderLabel('모임 제목', { required: true, hint: `${title.length}/${TITLE_MAX_LENGTH}` })}
+      <TextInput
+        ref={titleInputRef}
+        style={[fs.input, focusedField === 'title' && fs.inputFocused]}
+        value={title}
+        onChangeText={setTitle}
+        placeholder="예: 여의도 한강 5K 새벽런"
+        placeholderTextColor={colors.TEXT_SECONDARY}
+        maxLength={TITLE_MAX_LENGTH}
+        returnKeyType="done"
+        blurOnSubmit={true}
+        onFocus={() => setFocusedField('title')}
+        onBlur={() => setFocusedField(null)}
+        onLayout={(event) => {
+          setInputLayout(event.nativeEvent.layout);
+        }}
+      />
 
-      <View style={[styles.inputGroup, { marginTop: 20 }]}>
-        <Text style={styles.inputLabel}>모임 사진 <Text style={styles.requiredMark}>(필수)</Text></Text>
-        <TouchableOpacity
-          style={styles.eventImagePicker}
-          onPress={handlePickEventImage}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel={eventImageUri ? '모임 사진 바꾸기' : '모임 사진 넣기'}
-        >
-          {eventImageUri ? (
-            <>
-              <Image source={{ uri: eventImageUri }} style={styles.eventImagePreview} resizeMode="cover" />
-              <View style={styles.eventImageChangeBadge}>
-                <Ionicons name="camera" size={14} color="#FFFFFF" />
-                <Text style={styles.eventImageChangeText}>사진 바꾸기</Text>
-              </View>
-            </>
-          ) : (
-            <>
-              <Ionicons name="camera-outline" size={32} color={colors.TEXT_SECONDARY} />
-              <Text style={styles.eventImagePlaceholderText}>사진 넣기</Text>
-            </>
-          )}
-        </TouchableOpacity>
-        <Text style={styles.inputHint}>모임 장소나 어떤 모임인지 알 수 있는 사진을 넣어주세요</Text>
-      </View>
+      {renderLabel('모임 설명', { hint: '선택' })}
+      <TextInput
+        style={[fs.input, fs.inputMultiline, focusedField === 'description' && fs.inputFocused]}
+        value={description}
+        onChangeText={setDescription}
+        placeholder="코스, 준비물, 분위기를 알려주세요"
+        placeholderTextColor={colors.TEXT_SECONDARY}
+        multiline={true}
+        numberOfLines={4}
+        returnKeyType="default"
+        blurOnSubmit={false}
+        onFocus={() => setFocusedField('description')}
+        onBlur={() => setFocusedField(null)}
+      />
     </View>
   );
 
   const renderStep2 = () => (
-    <View style={styles.stepContent}>
-      <Text style={styles.stepTitle}>언제, 어디서 만날까요?</Text>
-      <Text style={styles.stepSubtitle}>장소와 시간을 설정해주세요</Text>
+    <View>
+      <Text style={fs.question}>언제, 어디서 만날까요?</Text>
+
+      {/* 빠른 날짜 선택 */}
+      <View style={fs.chips}>
+        {getQuickDateOptions().map((option) => {
+          const selected = dateString === toLocalDateString(option.date);
+          return (
+            <TouchableOpacity
+              key={option.label}
+              style={[fs.chip, selected && fs.chipOn]}
+              onPress={() => handleQuickDateSelect(option.date)}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+            >
+              <Text style={[fs.chipText, selected && fs.chipTextOn]}>{option.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      <View style={fs.tiles}>
+        <TouchableOpacity
+          style={fs.tile}
+          onPress={() => setShowDatePicker(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`날짜 ${formatDateTile(dateString)}`}
+        >
+          <Text style={fs.tileLabel}>날짜</Text>
+          <Text style={fs.tileValue} numberOfLines={1}>{formatDateTile(dateString)}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={fs.tile}
+          onPress={openTimePicker}
+          accessibilityRole="button"
+          accessibilityLabel={`시간 ${formatTime(timeString)}`}
+        >
+          <Text style={fs.tileLabel}>시간</Text>
+          <Text style={fs.tileValue} numberOfLines={1}>{formatTime(timeString)}</Text>
+        </TouchableOpacity>
+      </View>
 
       {renderLocationSelection()}
-
-      <View style={styles.inputGroup}>
-        <Text style={styles.inputLabel}>날짜</Text>
-        <TouchableOpacity
-          style={styles.dateTimeButton}
-          onPress={() => setShowDatePicker(true)}
-        >
-          <View style={styles.dateTimeInfo}>
-            <Text style={styles.dateText}>
-              {formatDate(dateString)}
-            </Text>
-          </View>
-          <Ionicons name="calendar" size={20} color="#666666" />
-        </TouchableOpacity>
-      </View>
-
-      <View style={styles.inputGroup}>
-        <Text style={styles.inputLabel}>시간</Text>
-        <TouchableOpacity
-          style={styles.timeSelectButton}
-          onPress={openTimePicker}
-        >
-          <Text style={styles.timeSelectText}>{formatTime(timeString)}</Text>
-          <Ionicons name="time" size={20} color="#666666" />
-        </TouchableOpacity>
-      </View>
 
       {/* 날짜 선택기 */}
       {showDatePicker && (
@@ -3882,77 +3775,79 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
   );
 
   const renderStep3 = () => (
-    <View style={styles.stepContent}>
-      <Text style={styles.stepTitle}>러닝 세부사항을 설정해주세요</Text>
-      <Text style={styles.stepSubtitle}>거리, 페이스, 난이도를 입력해주세요</Text>
+    <View>
+      <Text style={fs.question}>어떻게 달릴 예정인가요?</Text>
 
-      <View style={styles.inputGroup}>
-        <Text style={styles.inputLabel}>거리 (km)</Text>
+      {renderLabel('거리', { required: true, first: true })}
+      <View style={[fs.unitField, focusedField === 'distance' && fs.inputFocused]}>
         <TextInput
-          style={styles.textInput}
+          style={fs.unitInput}
           value={distance}
           onChangeText={setDistance}
           placeholder="예: 5"
-          placeholderTextColor="#666666"
+          placeholderTextColor={colors.TEXT_SECONDARY}
           keyboardType="numeric"
           returnKeyType="done"
           blurOnSubmit={true}
+          onFocus={() => setFocusedField('distance')}
+          onBlur={() => setFocusedField(null)}
+          accessibilityLabel="거리 (킬로미터)"
         />
+        <Text style={fs.unitText}>km</Text>
       </View>
 
-      <View style={styles.inputGroup}>
-        <Text style={styles.inputLabel}>페이스</Text>
-        <View style={styles.paceRangeContainer}>
-          <View style={styles.paceInputContainer}>
-            <Text style={styles.paceLabel}>최대빠르기</Text>
-            <TextInput
-              style={styles.paceInput}
-              value={minPace}
-              onChangeText={handleMinPaceChange}
-              placeholder="5'30&quot;"
-              placeholderTextColor="#666666"
-              keyboardType="numeric"
-              returnKeyType="done"
-              blurOnSubmit={true}
-            />
-          </View>
-          <View style={styles.paceSeparator}>
-            <Text style={styles.paceSeparatorText}>-</Text>
-          </View>
-          <View style={styles.paceInputContainer}>
-            <Text style={styles.paceLabel}>최소빠르기</Text>
-            <TextInput
-              style={styles.paceInput}
-              value={maxPace}
-              onChangeText={handleMaxPaceChange}
-              placeholder="6'30&quot;"
-              placeholderTextColor="#666666"
-              keyboardType="numeric"
-              returnKeyType="done"
-              blurOnSubmit={true}
-            />
-          </View>
+      {renderLabel('페이스', { required: true, hint: '1km당 분\'초"' })}
+      <View style={fs.paceRow}>
+        <View style={[fs.paceTile, focusedField === 'minPace' && fs.inputFocused]}>
+          <Text style={fs.paceTileLabel}>가장 빠른 페이스</Text>
+          <TextInput
+            style={fs.paceInput}
+            value={minPace}
+            onChangeText={handleMinPaceChange}
+            placeholder="5'30&quot;"
+            placeholderTextColor={colors.TEXT_SECONDARY}
+            keyboardType="numeric"
+            returnKeyType="done"
+            blurOnSubmit={true}
+            onFocus={() => setFocusedField('minPace')}
+            onBlur={() => setFocusedField(null)}
+            accessibilityLabel="가장 빠른 페이스"
+          />
         </View>
-        <Text style={styles.paceHint}>분'초&quot;/km 형식으로 입력해주세요</Text>
+        <Text style={fs.paceSeparator}>~</Text>
+        <View style={[fs.paceTile, focusedField === 'maxPace' && fs.inputFocused]}>
+          <Text style={fs.paceTileLabel}>가장 느린 페이스</Text>
+          <TextInput
+            style={fs.paceInput}
+            value={maxPace}
+            onChangeText={handleMaxPaceChange}
+            placeholder="6'30&quot;"
+            placeholderTextColor={colors.TEXT_SECONDARY}
+            keyboardType="numeric"
+            returnKeyType="done"
+            blurOnSubmit={true}
+            onFocus={() => setFocusedField('maxPace')}
+            onBlur={() => setFocusedField(null)}
+            accessibilityLabel="가장 느린 페이스"
+          />
+        </View>
       </View>
+      <Text style={fs.hint}>숫자만 입력하면 됩니다. 예: 530 → 5'30"</Text>
 
-      <View style={styles.inputGroup}>
-        <Text style={styles.inputLabel}>난이도</Text>
-        <View style={styles.difficultyGrid}>
-          {difficulties.map((diff) => (
-            <TouchableOpacity
-              key={diff.name}
-              style={[
-                styles.difficultyCard,
-                difficulty === diff.name && styles.difficultyCardSelected,
-              ]}
-              onPress={() => setDifficulty(diff.name)}
-            >
-              <Text style={styles.difficultyName}>{diff.name}</Text>
-              <Text style={styles.difficultyDescription}>{diff.description}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+      {renderLabel('난이도', { required: true })}
+      <View style={fs.segment}>
+        {difficulties.map((diff) => (
+          <TouchableOpacity
+            key={diff.name}
+            style={[fs.segmentItem, difficulty === diff.name && fs.segmentItemOn]}
+            onPress={() => setDifficulty(diff.name)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: difficulty === diff.name }}
+          >
+            <Text style={fs.segmentName}>{diff.name}</Text>
+            <Text style={fs.segmentDescription}>{diff.description}</Text>
+          </TouchableOpacity>
+        ))}
       </View>
     </View>
   );
@@ -3993,101 +3888,112 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
     }
   };
 
+  const participantCount = parseInt(maxParticipants, 10) || 0;
+
+  // −/+ 버튼: 최소 2명(호스트 포함). 비어 있을 때 +를 누르면 2명부터 시작한다
+  const changeParticipants = (delta) => {
+    const base = participantCount || (delta > 0 ? 1 : 2);
+    setMaxParticipants(String(Math.max(2, base + delta)));
+  };
+
   const renderStep4 = () => (
-    <View style={styles.stepContent}>
-      <Text style={styles.stepTitle}>추가사항</Text>
-      <Text style={styles.stepSubtitle}>해시태그와 참여 인원을 설정해주세요</Text>
+    <View>
+      <Text style={fs.question}>몇 명과 함께할까요?</Text>
 
-      <View style={styles.inputGroup}>
-        <Text style={styles.inputLabel}>최대 참여 인원</Text>
-        <TextInput
-          style={styles.textInput}
-          value={maxParticipants}
-          onChangeText={(text) => {
-            // 숫자만 입력 허용
-            const numericValue = text.replace(/[^0-9]/g, '');
-            setMaxParticipants(numericValue);
-          }}
-          placeholder="예: 10"
-          placeholderTextColor="#666666"
-          keyboardType="numeric"
-          returnKeyType="done"
-          blurOnSubmit={true}
-        />
-        <Text style={[styles.inputHint, { fontSize: 15 }]}>
-          참여 가능한 최대 인원수를 직접 설정해주세요.{'\n'}최소 2명부터 입력할 수 있습니다. (호스트 포함)
-        </Text>
-      </View>
-
-      <View style={styles.inputGroup}>
-        <Text style={styles.inputLabel}>해시태그</Text>
-        <View style={styles.hashtagContainer}>
+      <View style={fs.stepper}>
+        <TouchableOpacity
+          style={[fs.stepperButton, participantCount <= 2 && fs.stepperButtonDisabled]}
+          onPress={() => changeParticipants(-1)}
+          disabled={participantCount <= 2}
+          accessibilityRole="button"
+          accessibilityLabel="인원 줄이기"
+        >
+          <Ionicons name="remove" size={22} color={colors.TEXT_SECONDARY_STRONG} />
+        </TouchableOpacity>
+        <View style={fs.stepperValue}>
           <TextInput
-            style={styles.hashtagInput}
-            placeholder="해시태그를 입력하세요 (엔터로 추가)"
-            placeholderTextColor="#666666"
-            value={hashtagInput}
-            onChangeText={setHashtagInput}
-            onSubmitEditing={() => addHashtag(hashtagInput.trim())}
-            maxLength={20}
+            style={fs.stepperInput}
+            value={maxParticipants}
+            onChangeText={(text) => {
+              // 숫자만 입력 허용
+              const numericValue = text.replace(/[^0-9]/g, '');
+              setMaxParticipants(numericValue);
+            }}
+            placeholder="0"
+            placeholderTextColor={colors.TEXT_SECONDARY}
+            keyboardType="numeric"
+            returnKeyType="done"
+            blurOnSubmit={true}
+            maxLength={3}
+            accessibilityLabel="최대 참여 인원"
           />
+          <Text style={fs.stepperUnit}>명 (나 포함)</Text>
         </View>
-        
-        {/* 선택된 해시태그들 */}
-        {hashtags.split(' ').filter(t => t.trim()).length > 0 && (
-          <View style={styles.selectedTags}>
-            {hashtags.split(' ').filter(t => t.trim()).map((tag, index) => (
-              <View key={index} style={styles.selectedTag}>
-                <Text style={styles.selectedTagText}>{tag}</Text>
-                <TouchableOpacity onPress={() => removeHashtag(tag.replace('#', ''))}>
-                  <Ionicons name="close" size={16} color={colors.TEXT} />
-                </TouchableOpacity>
-              </View>
-            ))}
-          </View>
-        )}
+        <TouchableOpacity
+          style={fs.stepperButton}
+          onPress={() => changeParticipants(1)}
+          accessibilityRole="button"
+          accessibilityLabel="인원 늘리기"
+        >
+          <Ionicons name="add" size={22} color={colors.TEXT_SECONDARY_STRONG} />
+        </TouchableOpacity>
       </View>
+      <Text style={fs.hint}>최소 2명부터 설정할 수 있어요. 숫자를 눌러 직접 입력할 수도 있습니다.</Text>
 
+      {renderLabel('해시태그', { hint: '선택 · 최대 3개' })}
+      <TextInput
+        style={[fs.input, focusedField === 'hashtag' && fs.inputFocused]}
+        placeholder="태그 입력 후 엔터"
+        placeholderTextColor={colors.TEXT_SECONDARY}
+        value={hashtagInput}
+        onChangeText={setHashtagInput}
+        onSubmitEditing={() => addHashtag(hashtagInput.trim())}
+        onFocus={() => setFocusedField('hashtag')}
+        onBlur={() => setFocusedField(null)}
+        maxLength={20}
+      />
 
+      {/* 선택된 해시태그들 */}
+      {hashtags.split(' ').filter(t => t.trim()).length > 0 && (
+        <View style={[fs.chips, { marginTop: 10 }]}>
+          {hashtags.split(' ').filter(t => t.trim()).map((tag, index) => (
+            <View key={index} style={fs.chip}>
+              <Text style={fs.chipText}>{tag}</Text>
+              <TouchableOpacity
+                onPress={() => removeHashtag(tag.replace('#', ''))}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel={`${tag} 지우기`}
+              >
+                <Ionicons name="close" size={15} color={colors.TEXT_SECONDARY} />
+              </TouchableOpacity>
+            </View>
+          ))}
+        </View>
+      )}
 
-      {/* 모임 생성 주의사항 */}
-      <View style={styles.noticeSection}>
-        <Text style={styles.noticeTitle}>💡 모임 생성 주의사항</Text>
-        <View style={styles.noticeItem}>
-          <Text style={styles.noticeText}>1. 모임 정보는 정확하게 입력해주세요</Text>
-        </View>
-        <View style={styles.noticeItem}>
-          <Text style={styles.noticeText}>2. 날씨가 나쁠 때는 모임을 취소하거나 연기해주세요</Text>
-        </View>
-        <View style={styles.noticeItem}>
-          <Text style={styles.noticeText}>3. 모임 취소 시, 참여자들과 소통하여 알려주세요</Text>
-        </View>
+      {/* 모임 생성 주의사항 — 항상 펼쳐 둔다 */}
+      <View style={fs.notice}>
+        <Text style={fs.noticeTitle}>모임 생성 주의사항</Text>
+        <Text style={fs.noticeText}>1. 모임 정보는 정확하게 입력해주세요</Text>
+        <Text style={fs.noticeText}>2. 날씨가 나쁠 때는 모임을 취소하거나 연기해주세요</Text>
+        <Text style={fs.noticeText}>3. 모임 취소 시, 참여자들과 소통하여 알려주세요</Text>
       </View>
     </View>
   );
 
+  // 진행 표시: 얇은 4칸 막대 (단계 이름 글자는 두지 않는다)
   const renderStepIndicator = () => (
-    <View style={styles.stepIndicator}>
-      {[1, 2, 3, 4].map((step, index) => (
-        <View key={step} style={styles.stepRow}>
-          <View style={[
-            styles.stepCircle,
-            step <= currentStep ? styles.stepCircleActive : styles.stepCircleInactive
-          ]}>
-            <Text style={{
-              color: step <= currentStep ? '#000000' : colors.TEXT_SECONDARY,
-              fontWeight: 'bold'
-            }}>
-              {step}
-            </Text>
-          </View>
-          {index < 3 && (
-            <View style={[
-              styles.stepLine,
-              step < currentStep ? styles.stepLineActive : styles.stepLineInactive
-            ]} />
-          )}
-        </View>
+    <View
+      style={fs.progress}
+      accessible
+      accessibilityLabel={`4단계 중 ${currentStep}단계`}
+    >
+      {[1, 2, 3, 4].map((step) => (
+        <View
+          key={step}
+          style={[fs.progressSegment, step <= currentStep && fs.progressSegmentOn]}
+        />
       ))}
     </View>
   );
@@ -4133,43 +4039,968 @@ const RunningEventCreationFlow = ({ onEventCreated, onClose, editingEvent }) => 
       </ScrollView>
 
       <View
-        style={[styles.fixedBottomNav, { paddingBottom: insets.bottom }]}
+        style={[fs.bottomNav, { bottom: 0, paddingBottom: 16 + insets.bottom }]}
         onLayout={(e) => {
           const h = Math.ceil(e.nativeEvent.layout.height);
           if (h > 0 && h !== bottomNavHeight) setBottomNavHeight(h);
         }}
       >
         <TouchableOpacity
-          style={styles.backButton}
+          style={[fs.navButton, fs.navButtonBack]}
           onPress={handleBack}
         >
-          <Text style={styles.backButtonText}>
+          <Text style={fs.navButtonBackText}>
             {currentStep === 1 ? '취소' : '이전'}
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[
-            styles.nextButton,
-            !canProceed() && styles.nextButtonDisabled,
-            currentStep === 4 && styles.nextButtonFull,
+            fs.navButton,
+            fs.navButtonNext,
+            !canProceed() && fs.navButtonNextDisabled,
           ]}
           onPress={handleNext}
           disabled={!canProceed() || isSubmitting}
         >
           <Text style={[
-            styles.nextButtonText,
-            !canProceed() && styles.nextButtonTextDisabled,
+            fs.navButtonNextText,
+            !canProceed() && fs.navButtonNextTextDisabled,
           ]}>
-            {isSubmitting ? '저장 중...' : currentStep === 4 ? (editingEvent ? '수정 완료' : '모임 생성') : '다음'}
+            {isSubmitting ? '저장 중...' : currentStep === 4 ? (editingEvent ? '수정 완료' : '모임 만들기') : '다음'}
           </Text>
-          {currentStep < 4 && (
-            <Ionicons name="arrow-forward" size={20} color={canProceed() ? "#000000" : "#666666"} />
-          )}
         </TouchableOpacity>
       </View>
     </View>
   );
 };
+// 모임탭 첫 화면(다가오는 내 모임 + 내 모임 목록) 전용 스타일 (확정안: design/schedule-tab-redesign/README.md)
+// 밝은 테마에서는 시안 글자가 잘 안 보여 선택된 탭 글자는 본문 색을 쓰고, 시안은 밑줄과 버튼 바탕에만 쓴다.
+const createTabStyles = (colors, isDark) => {
+  const cardBg = isDark ? colors.CARD : colors.SURFACE;
+  const raisedBg = isDark ? colors.SURFACE : colors.BORDER;
+  const tintBg = colors.PRIMARY + '29';
+
+  return StyleSheet.create({
+    groupContent: {
+      paddingHorizontal: 16,
+    },
+    sectionTitle: {
+      fontSize: 18,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+      marginTop: 8,
+      marginBottom: 10,
+    },
+
+    // 다가오는 내 모임
+    hero: {
+      borderRadius: 16,
+      overflow: 'hidden',
+      backgroundColor: cardBg,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+    },
+    heroPhoto: {
+      height: 112,
+      backgroundColor: colors.BANNER_PLACEHOLDER,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    heroDday: {
+      position: 'absolute',
+      left: 10,
+      top: 10,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 9,
+      backgroundColor: colors.PRIMARY,
+    },
+    heroDdayText: {
+      fontSize: 12,
+      fontFamily: 'Pretendard-Bold',
+      color: colors.ON_PRIMARY,
+    },
+    heroWhen: {
+      position: 'absolute',
+      right: 10,
+      top: 10,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 9,
+      backgroundColor: 'rgba(15, 17, 21, 0.78)',
+    },
+    heroWhenText: {
+      fontSize: 12,
+      fontFamily: 'Pretendard-SemiBold',
+      color: '#FFFFFF',
+    },
+    heroBody: {
+      paddingHorizontal: 12,
+      paddingTop: 10,
+      paddingBottom: 12,
+    },
+    heroTitle: {
+      fontSize: 16,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+    },
+    heroSub: {
+      marginTop: 3,
+      fontSize: 13,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+    },
+
+    // 목록 탭
+    tabs: {
+      flexDirection: 'row',
+      gap: 20,
+      marginTop: 14,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.BORDER,
+    },
+    tab: {
+      paddingVertical: 10,
+      borderBottomWidth: 2,
+      borderBottomColor: 'transparent',
+      marginBottom: -1,
+    },
+    tabOn: {
+      borderBottomColor: colors.PRIMARY,
+    },
+    tabText: {
+      fontSize: 15,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT_SECONDARY,
+    },
+    tabTextOn: {
+      color: isDark ? colors.PRIMARY : colors.TEXT,
+    },
+    tabCount: {
+      fontSize: 12,
+      fontFamily: 'Pretendard-Medium',
+    },
+    tabDot: {
+      position: 'absolute',
+      top: 8,
+      right: -8,
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: colors.ERROR,
+    },
+
+    // 목록 한 줄
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      paddingVertical: 12,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.BORDER,
+    },
+    rowLast: {
+      borderBottomWidth: 0,
+    },
+    rowThumb: {
+      width: 68,
+      height: 68,
+      borderRadius: 12,
+      backgroundColor: colors.BANNER_PLACEHOLDER,
+    },
+    rowThumbPlaceholder: {
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    rowDot: {
+      position: 'absolute',
+      top: -3,
+      right: -3,
+      width: 10,
+      height: 10,
+      borderRadius: 5,
+      backgroundColor: colors.ERROR,
+      borderWidth: 2,
+      borderColor: colors.BACKGROUND,
+    },
+    rowBody: {
+      flex: 1,
+      minWidth: 0,
+    },
+    rowWhenLine: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    rowWhen: {
+      flexShrink: 1,
+      fontSize: 12,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    ddayChip: {
+      paddingHorizontal: 6,
+      paddingVertical: 1,
+      borderRadius: 6,
+      backgroundColor: tintBg,
+    },
+    ddayChipText: {
+      fontSize: 11,
+      fontFamily: 'Pretendard-Bold',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    rowTitle: {
+      marginTop: 3,
+      fontSize: 15,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+    },
+    rowSub: {
+      marginTop: 3,
+      fontSize: 12,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+    },
+    rowActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    rowButton: {
+      paddingHorizontal: 11,
+      paddingVertical: 8,
+      borderRadius: 14,
+      backgroundColor: colors.PRIMARY,
+    },
+    rowButtonText: {
+      fontSize: 12,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.ON_PRIMARY,
+    },
+    rowButtonDone: {
+      backgroundColor: raisedBg,
+    },
+    rowButtonDoneText: {
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    rowIconButton: {
+      padding: 6,
+    },
+
+    // 빈 상태
+    empty: {
+      alignItems: 'center',
+      paddingTop: 36,
+      paddingHorizontal: 12,
+    },
+    emptyArt: {
+      marginBottom: 12,
+    },
+    emptyTitle: {
+      fontSize: 16,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+    },
+    emptyText: {
+      marginTop: 6,
+      fontSize: 13,
+      lineHeight: 20,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+      textAlign: 'center',
+    },
+    emptyButtons: {
+      flexDirection: 'row',
+      gap: 8,
+      alignSelf: 'stretch',
+      marginTop: 18,
+    },
+    emptyButton: {
+      flex: 1,
+      alignItems: 'center',
+      paddingVertical: 13,
+      borderRadius: 14,
+      backgroundColor: raisedBg,
+    },
+    emptyButtonPrimary: {
+      backgroundColor: colors.PRIMARY,
+    },
+    emptyButtonText: {
+      fontSize: 14,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    emptyButtonPrimaryText: {
+      color: colors.ON_PRIMARY,
+    },
+
+    // 떠 있는 모임 만들기 버튼
+    fab: {
+      position: 'absolute',
+      right: 16,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingLeft: 14,
+      paddingRight: 18,
+      paddingVertical: 13,
+      borderRadius: 24,
+      backgroundColor: colors.PRIMARY,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.3,
+      shadowRadius: 10,
+      elevation: 6,
+    },
+    fabText: {
+      fontSize: 14,
+      fontFamily: 'Pretendard-Bold',
+      color: colors.ON_PRIMARY,
+    },
+
+    // 러닝 피드 (확정안: design/settings-feed-redesign/README.md)
+    feedSummary: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      marginHorizontal: 16,
+      marginBottom: 12,
+      padding: 16,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: cardBg,
+    },
+    feedSummaryBody: {
+      flex: 1,
+    },
+    feedSummaryLabel: {
+      fontSize: 13,
+      color: colors.TEXT_SECONDARY,
+      fontFamily: 'Pretendard-Regular',
+    },
+    feedSummaryValue: {
+      marginTop: 2,
+      fontSize: 22,
+      color: colors.TEXT,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedSummaryCount: {
+      fontSize: 14,
+      color: colors.TEXT_SECONDARY,
+      fontFamily: 'Pretendard-SemiBold',
+    },
+    feedSummaryLink: {
+      fontSize: 14,
+      color: colors.TEXT_SECONDARY_STRONG,
+      fontFamily: 'Pretendard-SemiBold',
+    },
+    feedNotice: {
+      alignItems: 'center',
+      marginHorizontal: 16,
+      paddingVertical: 28,
+      paddingHorizontal: 16,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: cardBg,
+      gap: 6,
+    },
+    feedNoticeTitle: {
+      fontSize: 16,
+      color: colors.TEXT,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedNoticeText: {
+      fontSize: 13,
+      lineHeight: 19,
+      color: colors.TEXT_SECONDARY,
+      textAlign: 'center',
+      fontFamily: 'Pretendard-Regular',
+    },
+    feedNoticeButton: {
+      marginTop: 8,
+      height: 44,
+      paddingHorizontal: 18,
+      borderRadius: 12,
+      backgroundColor: colors.PRIMARY,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    feedNoticeButtonText: {
+      fontSize: 15,
+      color: colors.ON_PRIMARY,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedList: {
+      paddingHorizontal: 16,
+      gap: 12,
+    },
+    feedCard: {
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: cardBg,
+      overflow: 'hidden',
+    },
+    feedHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: 50,
+      paddingLeft: 16,
+      paddingRight: 2,
+      paddingTop: 6,
+    },
+    feedWhen: {
+      flex: 1,
+      fontSize: 16,
+      color: colors.TEXT,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedMore: {
+      width: 44,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    feedChips: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      paddingHorizontal: 16,
+      paddingBottom: 12,
+    },
+    feedChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      height: 26,
+      paddingHorizontal: 9,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+    },
+    feedChipRunOn: {
+      borderColor: colors.PRIMARY,
+      backgroundColor: tintBg,
+    },
+    feedChipText: {
+      fontSize: 12,
+      color: colors.TEXT_SECONDARY_STRONG,
+      fontFamily: 'Pretendard-SemiBold',
+    },
+    feedChipTextRunOn: {
+      color: colors.TEXT,
+    },
+    feedChipDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+    feedMap: {
+      marginHorizontal: 16,
+      borderRadius: 12,
+      overflow: 'hidden',
+    },
+    feedStats: {
+      flexDirection: 'row',
+      gap: 8,
+      paddingHorizontal: 16,
+      paddingTop: 14,
+    },
+    feedStat: {
+      flex: 1,
+    },
+    feedStatValue: {
+      fontSize: 22,
+      color: colors.TEXT,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedStatLabel: {
+      marginTop: 2,
+      fontSize: 13,
+      color: colors.TEXT_SECONDARY,
+      fontFamily: 'Pretendard-Regular',
+    },
+    feedMemo: {
+      marginHorizontal: 16,
+      marginTop: 12,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
+      borderRadius: 10,
+      overflow: 'hidden',
+      backgroundColor: raisedBg,
+      fontSize: 14,
+      lineHeight: 20,
+      color: colors.TEXT_SECONDARY_STRONG,
+      fontFamily: 'Pretendard-Regular',
+    },
+    feedPanel: {
+      marginHorizontal: 16,
+      marginTop: 12,
+      padding: 14,
+      borderRadius: 12,
+      backgroundColor: raisedBg,
+      gap: 10,
+    },
+    feedPanelHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    feedPanelTitle: {
+      fontSize: 14,
+      color: colors.TEXT_SECONDARY_STRONG,
+      fontFamily: 'Pretendard-SemiBold',
+    },
+    feedPanelValue: {
+      fontSize: 14,
+      color: colors.TEXT,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedEffortRow: {
+      flexDirection: 'row',
+      gap: 3,
+    },
+    feedEffortTap: {
+      flex: 1,
+      height: 44,
+      justifyContent: 'center',
+    },
+    feedEffortBar: {
+      height: 26,
+      borderRadius: 5,
+      backgroundColor: isDark ? colors.BORDER : colors.DIVIDER,
+    },
+    feedEffortLabels: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+    },
+    feedEffortLabel: {
+      fontSize: 12,
+      color: colors.TEXT_SECONDARY,
+      fontFamily: 'Pretendard-Regular',
+    },
+    feedMemoInput: {
+      minHeight: 72,
+      padding: 12,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: cardBg,
+      color: colors.TEXT,
+      fontSize: 15,
+      textAlignVertical: 'top',
+      fontFamily: 'Pretendard-Regular',
+    },
+    feedMemoSave: {
+      height: 44,
+      paddingHorizontal: 18,
+      borderRadius: 12,
+      backgroundColor: colors.PRIMARY,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    feedMemoSaveText: {
+      fontSize: 15,
+      color: colors.ON_PRIMARY,
+      fontFamily: 'Pretendard-Bold',
+    },
+    feedActions: {
+      flexDirection: 'row',
+      marginTop: 12,
+      borderTopWidth: 1,
+      borderTopColor: colors.BORDER,
+    },
+    feedAction: {
+      flex: 1,
+      height: 44,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+    },
+    feedActionText: {
+      fontSize: 14,
+      color: colors.TEXT_SECONDARY_STRONG,
+      fontFamily: 'Pretendard-SemiBold',
+    },
+    feedActionTextOn: {
+      color: colors.TEXT,
+      fontFamily: 'Pretendard-Bold',
+    },
+  });
+};
+
+// 모임 만들기 4단계 화면 전용 스타일 (확정안: design/create-flow-redesign/README.md)
+// 밝은 테마에서는 시안 글자가 잘 안 보여 "필수" 표시는 본문 색을 쓰고, 입력칸 바탕은 흰색(SURFACE)이다.
+const createFlowStyles = (colors, isDark) => {
+  const fieldBg = isDark ? colors.CARD : colors.SURFACE;
+  const raisedBg = isDark ? colors.SURFACE : colors.BORDER;
+
+  return StyleSheet.create({
+    progress: {
+      flexDirection: 'row',
+      gap: 4,
+      marginBottom: 20,
+    },
+    progressSegment: {
+      flex: 1,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: raisedBg,
+    },
+    progressSegmentOn: {
+      backgroundColor: colors.PRIMARY,
+    },
+    question: {
+      fontSize: 22,
+      lineHeight: 30,
+      fontFamily: 'Pretendard-Bold',
+      color: colors.TEXT,
+      marginBottom: 16,
+    },
+    labelRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'baseline',
+      gap: 12,
+      marginTop: 22,
+      marginBottom: 8,
+    },
+    label: {
+      fontSize: 14,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    required: {
+      color: isDark ? colors.PRIMARY : colors.TEXT,
+    },
+    labelHint: {
+      flexShrink: 1,
+      fontSize: 12,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+    },
+    input: {
+      backgroundColor: fieldBg,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 13,
+      minHeight: 48,
+      fontSize: 16,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT,
+    },
+    inputFocused: {
+      borderColor: colors.PRIMARY,
+    },
+    inputMultiline: {
+      minHeight: 96,
+      textAlignVertical: 'top',
+    },
+    inputTwoLines: {
+      minHeight: 56,
+      textAlignVertical: 'top',
+    },
+    hint: {
+      marginTop: 6,
+      fontSize: 12,
+      lineHeight: 17,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+    },
+
+    // 칩 (러닝 유형, 빠른 날짜, 해시태그)
+    chips: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    chip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      borderRadius: 19,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+    },
+    chipOn: {
+      backgroundColor: colors.PRIMARY,
+      borderColor: colors.PRIMARY,
+    },
+    chipText: {
+      fontSize: 14,
+      fontFamily: 'Pretendard-Medium',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    chipTextOn: {
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.ON_PRIMARY,
+    },
+
+    // 모임 사진
+    photoBox: {
+      height: 132,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderStyle: 'dashed',
+      borderColor: colors.BORDER,
+      backgroundColor: fieldBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 5,
+      overflow: 'hidden',
+    },
+    photoBoxFilled: {
+      borderStyle: 'solid',
+    },
+    photoTitle: {
+      fontSize: 14,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    photoSub: {
+      fontSize: 13,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+    },
+
+    // 날짜·시간 타일
+    tiles: {
+      flexDirection: 'row',
+      gap: 8,
+      marginTop: 10,
+    },
+    tile: {
+      flex: 1,
+      backgroundColor: fieldBg,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 11,
+    },
+    tileLabel: {
+      fontSize: 12,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+      marginBottom: 3,
+    },
+    tileValue: {
+      fontSize: 16,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+    },
+
+    // 거리 (입력칸 오른쪽에 단위)
+    unitField: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: fieldBg,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      minHeight: 50,
+    },
+    unitInput: {
+      flex: 1,
+      paddingVertical: 13,
+      fontSize: 16,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+    },
+    unitText: {
+      fontSize: 14,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+    },
+
+    // 페이스
+    paceRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    paceTile: {
+      flex: 1,
+      backgroundColor: fieldBg,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingTop: 14,
+      paddingBottom: 14,
+    },
+    paceTileLabel: {
+      fontSize: 12,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+      marginBottom: 5,
+    },
+    paceInput: {
+      padding: 0,
+      minHeight: 26,
+      fontSize: 17,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+    },
+    paceSeparator: {
+      fontSize: 16,
+      color: colors.TEXT_SECONDARY,
+    },
+
+    // 난이도 (한 줄 선택 막대)
+    segment: {
+      flexDirection: 'row',
+      backgroundColor: colors.CARD,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      borderRadius: 12,
+      padding: 3,
+    },
+    segmentItem: {
+      flex: 1,
+      alignItems: 'center',
+      paddingVertical: 14,
+      paddingHorizontal: 4,
+      borderRadius: 9,
+      borderWidth: 1,
+      borderColor: 'transparent',
+    },
+    segmentItemOn: {
+      backgroundColor: colors.SURFACE,
+      borderColor: colors.PRIMARY,
+    },
+    segmentName: {
+      fontSize: 16,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT,
+      marginBottom: 3,
+    },
+    segmentDescription: {
+      fontSize: 12,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+    },
+
+    // 최대 인원 (−/+)
+    stepper: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: fieldBg,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      borderRadius: 12,
+      padding: 8,
+    },
+    stepperButton: {
+      width: 44,
+      height: 44,
+      borderRadius: 10,
+      backgroundColor: raisedBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stepperButtonDisabled: {
+      opacity: 0.4,
+    },
+    stepperValue: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+    },
+    stepperInput: {
+      minWidth: 36,
+      padding: 0,
+      textAlign: 'center',
+      fontSize: 20,
+      fontFamily: 'Pretendard-Bold',
+      color: colors.TEXT,
+    },
+    stepperUnit: {
+      fontSize: 13,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+    },
+
+    // 주의사항 (항상 펼침)
+    notice: {
+      marginTop: 22,
+      paddingHorizontal: 14,
+      paddingVertical: 13,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: fieldBg,
+    },
+    noticeTitle: {
+      fontSize: 14,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT_SECONDARY_STRONG,
+      marginBottom: 6,
+    },
+    noticeText: {
+      fontSize: 13,
+      lineHeight: 21,
+      fontFamily: 'Pretendard-Regular',
+      color: colors.TEXT_SECONDARY,
+    },
+
+    // 하단 버튼 — 두 버튼은 항상 같은 너비
+    bottomNav: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      flexDirection: 'row',
+      gap: 10,
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      paddingBottom: 16,
+      borderTopWidth: 1,
+      borderTopColor: colors.BORDER,
+      backgroundColor: colors.BACKGROUND,
+    },
+    navButton: {
+      flex: 1,
+      paddingVertical: 14,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    navButtonBack: {
+      backgroundColor: raisedBg,
+    },
+    navButtonNext: {
+      backgroundColor: colors.PRIMARY,
+    },
+    navButtonNextDisabled: {
+      backgroundColor: raisedBg,
+    },
+    navButtonBackText: {
+      fontSize: 16,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.TEXT_SECONDARY_STRONG,
+    },
+    navButtonNextText: {
+      fontSize: 16,
+      fontFamily: 'Pretendard-SemiBold',
+      color: colors.ON_PRIMARY,
+    },
+    navButtonNextTextDisabled: {
+      color: colors.TEXT_SECONDARY,
+    },
+  });
+};
+
 
 const createStyles = (colors) => StyleSheet.create({
   container: {
@@ -4179,285 +5010,14 @@ const createStyles = (colors) => StyleSheet.create({
   scrollView: {
     flex: 1,
   },
-  content: {
-    flex: 1,
-  },
   scrollContent: {
-    paddingBottom: 100, // BottomTab을 위한 여백
-  },
-  emptyState: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 40,
-    marginTop: 100,
-  },
-  emptyTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-    marginTop: 20,
-    marginBottom: 8,
-    fontFamily: 'Pretendard-Bold',
-  },
-  emptySubtitle: {
-    fontSize: 16,
-    color: colors.TEXT_SECONDARY,
-    textAlign: 'center',
-    marginBottom: 32,
-    fontFamily: 'Pretendard-Regular',
-  },
-  createButton: {
-    backgroundColor: colors.PRIMARY,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 25,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  createButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#000000',
-    fontFamily: 'Pretendard-SemiBold',
-  },
-  eventsList: {
-    paddingVertical: 20,
-    gap: 16,
-  },
-  eventCard: {
-    backgroundColor: colors.CARD,
-    marginHorizontal: 16,
-    marginVertical: 8,
-    borderRadius: 12,
-    padding: 16,
-    position: 'relative',
-  },
-  eventTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.TEXT,
-    flex: 1,
-    fontFamily: 'Pretendard-SemiBold',
-  },
-  locationDateTimeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 16,
-    gap: 12,
-    flexWrap: 'wrap',
-  },
-  infoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    minWidth: 0,
-  },
-  infoText: {
-    fontSize: 15,
-    color: colors.TEXT,
-    marginLeft: 8,
-    flexShrink: 1,
-    fontFamily: 'Pretendard-Regular',
-  },
-  statsContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
-    backgroundColor: colors.SURFACE,
-    borderRadius: 8,
-    marginBottom: 16,
-    alignSelf: 'stretch',
-  },
-  statItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dividerContainer: {
-    width: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statDivider: {
-    width: 1,
-    height: 24,
-    backgroundColor: colors.BORDER,
-  },
-  statValue: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: colors.TEXT,
-    marginBottom: 2,
-    textAlign: 'center',
-    fontFamily: 'Pretendard-SemiBold',
-  },
-  tagsContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginBottom: 16,
-  },
-  tag: {
-    backgroundColor: colors.SURFACE,
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginRight: 8,
-    marginBottom: 4,
-  },
-  tagText: {
-    fontSize: 14,
-    color: colors.PRIMARY,
-    fontWeight: '500',
-    fontFamily: 'Pretendard-Medium',
-  },
-  footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  organizerInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  organizerAvatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#6B7280', // 회색톤
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 8,
-    overflow: 'hidden',
-  },
-  organizerAvatarImage: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    paddingBottom: 100, // 기본값 — 실제 여백은 화면에서 탭바 높이 기준으로 덮어씀
   },
   organizerAvatarText: {
     fontSize: 14,
     fontWeight: 'bold',
     color: colors.TEXT,
     fontFamily: 'Pretendard-Bold',
-  },
-  organizerName: {
-    fontSize: 15,
-    color: colors.TEXT,
-    fontWeight: '500',
-    fontFamily: 'Pretendard-Medium',
-  },
-  rightSection: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  participantInfo: {
-    fontSize: 16,
-    color: colors.TEXT,
-    fontWeight: '600',
-    fontFamily: 'Pretendard-SemiBold',
-  },
-  rightInfoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  shareMeetingLinkButton: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 10,
-    backgroundColor: colors.SURFACE,
-  },
-  shareMeetingLinkButtonText: {
-    fontSize: 13,
-    color: colors.PRIMARY,
-    fontWeight: '600',
-    fontFamily: 'Pretendard-SemiBold',
-  },
-  evaluationButton: {
-    backgroundColor: colors.PRIMARY,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  evaluationButtonText: {
-    fontSize: 14,
-    color: '#000000',
-    fontWeight: '600',
-    fontFamily: 'Pretendard-SemiBold',
-  },
-  evaluationCompletedButton: {
-    backgroundColor: colors.SURFACE,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    borderWidth: 1,
-    borderColor: colors.PRIMARY,
-  },
-  evaluationCompletedButtonText: {
-    fontSize: 14,
-    color: colors.PRIMARY,
-    fontWeight: '600',
-    fontFamily: 'Pretendard-SemiBold',
-  },
-  eventCardCompleted: {
-    opacity: 0.7,
-  },
-  evaluationCompletedButtonBright: {
-    opacity: 1.0, // 버튼은 원래 밝기 유지
-  },
-  completedSection: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  shareButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: colors.BORDER,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  titleWithDifficulty: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    gap: 12,
-  },
-  difficultyBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-    alignSelf: 'flex-start',
-  },
-  difficultyText: {
-    fontSize: 12,
-    fontWeight: '600',
-    fontFamily: 'Pretendard-SemiBold',
-  },
-  actionButton: {
-    padding: 12,
-    minWidth: 44,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   leaveButton: {
     padding: 8,
@@ -4484,15 +5044,6 @@ const createStyles = (colors) => StyleSheet.create({
   eventEmoji: {
     fontSize: 30,
     marginTop: 2,
-  },
-  eventTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: colors.TEXT,
-    flex: 1,
-    lineHeight: 28,
-    letterSpacing: -0.5,
-    fontFamily: 'Pretendard-Bold',
   },
   eventTitleContainer: {
     flex: 1,
@@ -4536,13 +5087,6 @@ const createStyles = (colors) => StyleSheet.create({
     position: 'absolute',
     top: 10,
     right: 16,
-  },
-  actionButton: {
-    padding: 12,
-    minWidth: 44,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   
   // 구분선
@@ -4696,213 +5240,6 @@ const createStyles = (colors) => StyleSheet.create({
       paddingHorizontal: 20,
       flexGrow: 1,
     },
-  bottomNav: {
-    flexDirection: 'row',
-    padding: 16,
-    paddingBottom: 16,
-    borderTopWidth: 1,
-    borderTopColor: colors.BORDER,
-    gap: 12,
-    backgroundColor: colors.BACKGROUND,
-  },
-  fixedBottomNav: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
-    padding: 16,
-    paddingBottom: 16,
-    borderTopWidth: 1,
-    borderTopColor: colors.BORDER,
-    gap: 12,
-    backgroundColor: colors.BACKGROUND,
-  },
-  backButton: {
-    flex: 1,
-    paddingVertical: 12,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  backButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.TEXT_SECONDARY,
-  },
-  nextButton: {
-    flex: 1,
-    paddingVertical: 12,
-    backgroundColor: colors.PRIMARY,
-    borderRadius: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  nextButtonDisabled: {
-    backgroundColor: '#333333',
-  },
-  nextButtonFull: {
-    flex: 1,
-  },
-  nextButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#000000',
-  },
-  nextButtonTextDisabled: {
-    color: colors.TEXT_SECONDARY,
-  },
-  stepIndicator: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 32,
-  },
-  stepRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  stepCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepCircleActive: {
-    backgroundColor: colors.PRIMARY,
-    borderColor: colors.PRIMARY,
-    shadowColor: colors.PRIMARY,
-    shadowOffset: {
-      width: 0,
-      height: 0,
-    },
-    shadowOpacity: 0.8,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-  stepCircleInactive: {
-    backgroundColor: 'transparent',
-    borderColor: colors.BORDER,
-  },
-  stepLine: {
-    width: 48,
-    height: 2,
-    marginHorizontal: 8,
-  },
-  stepLineActive: {
-    backgroundColor: colors.PRIMARY,
-  },
-  stepLineInactive: {
-    backgroundColor: colors.BORDER,
-  },
-  stepContent: {
-    gap: 14,
-    paddingBottom: 0,
-  },
-  stepTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: colors.TEXT,
-    textAlign: 'center',
-  },
-  stepSubtitle: {
-    fontSize: 16,
-    color: colors.TEXT_SECONDARY,
-    textAlign: 'center',
-    marginBottom: 8,
-  },
-  eventTypesGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-  },
-  eventTypeCard: {
-    backgroundColor: colors.SURFACE,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '47%',
-    position: 'relative',
-    gap: 8,
-  },
-  eventTypeCardSelected: {
-    borderColor: colors.PRIMARY,
-    backgroundColor: colors.PRIMARY + '20',
-    borderWidth: 1,
-  },
-  popularBadge: {
-    position: 'absolute',
-    top: -8,
-    right: -8,
-    backgroundColor: colors.PRIMARY,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  popularBadgeText: {
-    fontSize: 10,
-    fontWeight: 'bold',
-    color: '#000000',
-  },
-  eventTypeEmoji: {
-    fontSize: 32,
-  },
-  eventTypeName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.TEXT,
-    textAlign: 'center',
-  },
-  inputGroup: {
-    gap: 8,
-    marginBottom: 4,
-  },
-  titleInputGroup: {
-    marginTop: 20,
-    marginBottom: 12,
-  },
-  inputLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.TEXT,
-  },
-  textInput: {
-    backgroundColor: colors.SURFACE,
-    padding: 12,
-    borderRadius: 8,
-    color: colors.TEXT,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    minHeight: 48,
-    fontSize: 16,
-  },
-  requiredMark: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: colors.TEXT_SECONDARY,
-  },
-  eventImagePicker: {
-    width: '100%',
-    aspectRatio: 4 / 3,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    backgroundColor: colors.SURFACE,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
   eventImagePreview: {
     ...StyleSheet.absoluteFillObject,
   },
@@ -4922,122 +5259,6 @@ const createStyles = (colors) => StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: '#FFFFFF',
-  },
-  eventImagePlaceholderText: {
-    marginTop: 6,
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-  },
-  inputHint: {
-    fontSize: 12,
-    color: colors.TEXT_SECONDARY,
-    lineHeight: 16,
-    marginTop: 6,
-    paddingBottom: 4,
-  },
-  paceRangeContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  paceInputContainer: {
-    flex: 1,
-    gap: 4,
-  },
-  paceLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.TEXT_SECONDARY,
-    textAlign: 'center',
-  },
-  paceInput: {
-    backgroundColor: colors.SURFACE,
-    padding: 12,
-    borderRadius: 8,
-    color: colors.TEXT,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    minHeight: 48,
-    fontSize: 16,
-    textAlign: 'center',
-  },
-  paceSeparator: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 20,
-  },
-  paceSeparatorText: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: colors.TEXT_SECONDARY,
-  },
-  paceHint: {
-    fontSize: 12,
-    color: colors.TEXT_SECONDARY,
-    lineHeight: 16,
-    marginTop: 6,
-    textAlign: 'center',
-  },
-  difficultyGrid: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  difficultyCard: {
-    flex: 1,
-    backgroundColor: colors.SURFACE,
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    alignItems: 'center',
-  },
-  difficultyCardSelected: {
-    borderColor: colors.PRIMARY,
-    backgroundColor: colors.PRIMARY + '20',
-    borderWidth: 1,
-  },
-  difficultyName: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.TEXT,
-  },
-  difficultyDescription: {
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-    marginTop: 2,
-  },
-  dateTimeButton: {
-    backgroundColor: colors.SURFACE,
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  dateTimeInfo: {
-    flex: 1,
-  },
-  dateText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.TEXT,
-  },
-  timeSelectButton: {
-    backgroundColor: colors.SURFACE,
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  timeSelectText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.TEXT,
   },
   modalOverlay: {
     flex: 1,
@@ -5164,40 +5385,6 @@ const createStyles = (colors) => StyleSheet.create({
   },
   
   // 주의사항 섹션 스타일
-  noticeSection: {
-    marginTop: 24,
-    padding: 20,
-    backgroundColor: colors.PRIMARY + '15',
-    borderRadius: 16,
-    shadowColor: colors.PRIMARY,
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  noticeTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.PRIMARY,
-    marginBottom: 16,
-    textAlign: 'center',
-  },
-  noticeItem: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 12,
-    paddingVertical: 4,
-  },
-  noticeText: {
-    fontSize: 15,
-    color: colors.TEXT,
-    lineHeight: 22,
-    flex: 1,
-    fontWeight: '400',
-  },
   
   // 장소 선택 관련 스타일
   locationTypeGrid: {
@@ -5659,20 +5846,6 @@ const createStyles = (colors) => StyleSheet.create({
   },
   
   // 지도 안내 문구 스타일
-  mapGuideSection: {
-    marginBottom: 8,
-  },
-  mapGuideTextContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 10,
-  },
-  mapGuideText: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.TEXT,
-    textAlign: 'left',
-  },
   gpsPermissionNotice: {
     marginTop: 6,
     marginLeft: 22,
@@ -5704,14 +5877,8 @@ const createStyles = (colors) => StyleSheet.create({
   },
   locationLoadingText: {
     fontSize: 14,
-    color: colors.PRIMARY,
+    color: colors.TEXT_SECONDARY,
     marginTop: 8,
-  },
-  requiredMark: {
-    color: colors.PRIMARY,
-    fontSize: 18,
-    fontWeight: '600',
-    marginRight: 4,
   },
   
   // 주소·장소명 검색 스타일
@@ -5839,6 +6006,25 @@ const createStyles = (colors) => StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
+  locationConfirmedBadge: {
+    position: 'absolute',
+    left: 12,
+    bottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: colors.SURFACE,
+    borderWidth: 1,
+    borderColor: colors.BORDER,
+  },
+  locationConfirmedBadgeText: {
+    fontSize: 12,
+    fontFamily: 'Pretendard-SemiBold',
+    color: colors.TEXT,
+  },
   centerPinIcon: {
     textShadowColor: 'rgba(0,0,0,0.5)',
     textShadowOffset: { width: 0, height: 1 },
@@ -5864,184 +6050,12 @@ const createStyles = (colors) => StyleSheet.create({
   },
 
   // 상세 위치 입력 스타일
-  customLocationInputContainer: {
-    marginTop: 12,
-    padding: 16,
-    backgroundColor: colors.SURFACE,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.PRIMARY,
-  },
-  customLocationLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.PRIMARY,
-    marginBottom: 8,
-  },
-  customLocationInput: {
-    backgroundColor: colors.CARD,
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    fontSize: 16,
-    color: colors.TEXT,
-    marginBottom: 8,
-  },
-  customLocationHint: {
-    fontSize: 12,
-    color: colors.TEXT_SECONDARY,
-    lineHeight: 16,
-  },
-
+  
   // 개선된 상세 위치 입력 스타일
-  customLocationInputGroup: {
-    backgroundColor: colors.PRIMARY + '10',
-    borderWidth: 1,
-    borderColor: colors.PRIMARY,
-    borderRadius: 12,
-    padding: 16,
-    marginTop: 12,
-  },
-  customLocationHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  customLocationLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.PRIMARY,
-    marginLeft: 8,
-    flex: 1,
-  },
-  customMarkerIndicator: {
-    backgroundColor: '#FF0000' + '20',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#FF0000',
-  },
-  customMarkerIndicatorText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#FF0000',
-  },
-  customLocationInput: {
-    backgroundColor: colors.SURFACE,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 14,
-    fontSize: 16,
-    color: colors.TEXT,
-    minHeight: 50,
-    textAlignVertical: 'top',
-  },
-  customLocationHint: {
-    fontSize: 12,
-    color: colors.PRIMARY,
-    marginTop: 8,
-    lineHeight: 16,
-    fontStyle: 'italic',
-  },
 
   // 해시태그 관련 스타일
-  hashtagContainer: {
-    position: 'relative',
-  },
-  hashtagInput: {
-    backgroundColor: colors.SURFACE,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    borderRadius: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-    fontSize: 16,
-    color: colors.TEXT,
-  },
-  selectedTags: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 12,
-  },
-  selectedTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.SURFACE,
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginRight: 8,
-    marginBottom: 4,
-  },
-  selectedTagText: {
-    fontSize: 14,
-    color: colors.PRIMARY,
-    marginRight: 6,
-    fontWeight: '500',
-    fontFamily: 'Pretendard-Medium',
-  },
 
   // 메인 옵션 카드 스타일
-  mainOptionCard: {
-    backgroundColor: colors.CARD,
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    height: 104,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.BORDER,
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  optionIconContainer: {
-    width: 64,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRightWidth: 1.5,
-    borderRightColor: colors.BORDER,
-  },
-  optionContent: {
-    flex: 1,
-    justifyContent: 'center',
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-  },
-  optionChevron: {
-    alignSelf: 'center',
-    marginRight: 16,
-  },
-  optionTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.TEXT,
-  },
-  optionTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  optionSubtitle: {
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-    lineHeight: 20,
-  },
-  optionBadge: {
-    backgroundColor: colors.PRIMARY + '20',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-    marginLeft: 8,
-  },
-  optionBadgeText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.PRIMARY,
-  },
 
   // 모임/러닝 피드 토글
   modeToggleWrap: {
@@ -6097,302 +6111,6 @@ const createStyles = (colors) => StyleSheet.create({
     fontSize: 16,
     color: colors.TEXT_SECONDARY,
     lineHeight: 22,
-  },
-
-  // 헤더 스타일
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 2,
-    backgroundColor: colors.BACKGROUND,
-  },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: colors.TEXT,
-    flex: 1,
-    textAlign: 'center',
-  },
-  headerBackButton: {
-    padding: 16,
-    marginRight: 8,
-    marginTop: 8,
-    minWidth: 48,
-    minHeight: 48,
-    alignItems: 'flex-start',
-    justifyContent: 'flex-start',
-  },
-  headerRight: {
-    width: 40, // 헤더 균형을 위한 빈 공간
-  },
-
-  // 정보 섹션 스타일
-  infoSection: {
-    backgroundColor: colors.CARD,
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
-  },
-  infoTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.TEXT,
-    marginBottom: 16,
-  },
-  infoItem: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 12,
-  },
-  infoText: {
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-    lineHeight: 20,
-    marginLeft: 8,
-    flex: 1,
-  },
-  statsEntryButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginHorizontal: 16,
-    marginBottom: 16,
-    paddingVertical: 15,
-    borderRadius: 12,
-    backgroundColor: colors.PRIMARY,
-  },
-  statsEntryButtonText: {
-    fontSize: 16,
-    // 시안 배경 위 텍스트 — colors.BACKGROUND는 라이트모드에서 흰색이라 대비가 무너진다
-    color: '#000000',
-    fontFamily: 'Pretendard-SemiBold',
-    marginLeft: 8,
-    marginRight: 4,
-  },
-  runningFeedPlaceholderCard: {
-    backgroundColor: colors.CARD,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    paddingVertical: 28,
-    paddingHorizontal: 20,
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  runningFeedPlaceholderTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.TEXT,
-    marginTop: 12,
-    marginBottom: 8,
-  },
-  runningFeedPlaceholderText: {
-    fontSize: 14,
-    color: colors.TEXT_SECONDARY,
-    textAlign: 'center',
-    lineHeight: 20,
-  },
-  runningFeedRetryButton: {
-    marginTop: 14,
-    backgroundColor: colors.PRIMARY,
-    borderRadius: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-  },
-  runningFeedRetryButtonText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#000000',
-  },
-  runningFeedList: {
-    marginBottom: 16,
-    backgroundColor: colors.CARD,
-  },
-  runningFeedItemCard: {
-    backgroundColor: colors.CARD,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-  },
-  runningFeedItemDivider: {
-    borderBottomWidth: 4,
-    borderBottomColor: colors.BACKGROUND,
-  },
-  runningFeedItemHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  runningFeedItemDate: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.TEXT,
-  },
-  runningFeedSourceBadge: {
-    marginTop: 6,
-    alignSelf: 'flex-start',
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    backgroundColor: colors.SURFACE,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-  },
-  runningFeedSourceBadgeRunOn: {
-    backgroundColor: colors.PRIMARY,
-    borderColor: colors.PRIMARY,
-  },
-  runningFeedSourceBadgeText: {
-    fontSize: 11,
-    color: colors.TEXT_SECONDARY,
-    fontWeight: '600',
-  },
-  runningFeedSourceBadgeTextRunOn: {
-    color: '#000000',
-  },
-  runningFeedItemTime: {
-    fontSize: 13,
-    color: colors.TEXT_SECONDARY,
-  },
-  runningFeedStatRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  runningFeedMapWrapper: {
-    marginHorizontal: -14, // 카드 paddingHorizontal(14) 상쇄 → 풀 너비
-    marginBottom: 12,
-    overflow: 'hidden',
-  },
-  runningFeedStatItem: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  runningFeedStatLabel: {
-    fontSize: 12,
-    color: colors.TEXT_SECONDARY,
-    marginBottom: 4,
-  },
-  runningFeedStatValue: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.TEXT,
-  },
-  runningFeedFooter: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    width: '100%',
-  },
-  runningFeedActionButtons: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    width: '100%',
-  },
-  runningFeedIconButton: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 2,
-    paddingHorizontal: 2,
-  },
-  runningFeedEffortContainer: {
-    marginTop: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    backgroundColor: colors.CARD,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-  },
-  runningFeedEffortHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  runningFeedEffortTitle: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.TEXT_SECONDARY,
-  },
-  runningFeedEffortValue: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.TEXT,
-  },
-  runningFeedEffortScaleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  runningFeedEffortTapArea: {
-    flex: 1,
-    paddingHorizontal: 1,
-  },
-  runningFeedEffortBar: {
-    height: 10,
-    borderRadius: 3,
-    borderWidth: 1,
-  },
-  runningFeedEffortBarInactive: {
-    backgroundColor: colors.SURFACE,
-    borderColor: colors.BORDER,
-  },
-  runningFeedEffortLabels: {
-    marginTop: 8,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  runningFeedEffortLabelText: {
-    fontSize: 11,
-    color: colors.TEXT_SECONDARY,
-  },
-  runningFeedMemoContainer: {
-    marginTop: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    backgroundColor: colors.CARD,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-  },
-  runningFeedMemoInput: {
-    minHeight: 76,
-    maxHeight: 140,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.BORDER,
-    backgroundColor: colors.SURFACE,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    color: colors.TEXT,
-    fontSize: 13,
-    textAlignVertical: 'top',
-  },
-  runningFeedMemoFooter: {
-    marginTop: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  runningFeedMemoHint: {
-    fontSize: 11,
-    color: colors.TEXT_SECONDARY,
-  },
-  runningFeedMemoSaveButton: {
-    backgroundColor: colors.PRIMARY,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  runningFeedMemoSaveButtonText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#000000',
   },
 
 
@@ -6524,20 +6242,6 @@ const createStyles = (colors) => StyleSheet.create({
     backgroundColor: '#FF0022',
     borderRadius: 4,
     marginRight: 8,
-  },
-  cardTopNotificationBadge: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    width: 8,
-    height: 8,
-    backgroundColor: '#FF0022',
-    borderRadius: 4,
-    zIndex: 1,
-  },
-  titleRightSection: {
-    flexDirection: 'row',
-    alignItems: 'center',
   },
   optionRightContainer: {
     flexDirection: 'row',
@@ -6696,574 +6400,17 @@ const createStyles = (colors) => StyleSheet.create({
   },
 });
 
-// 가이드 오버레이와 리셋 버튼을 포함한 ScheduleScreen 래퍼
+// 모임탭 화면 래퍼. 예전에는 첫 진입 가이드를 띄웠지만 지금은 화면만 그린다
+// (Context가 준비되기 전에는 그리지 않는 안전장치는 유지)
 const ScheduleScreenWithGuide = (props) => {
-  // Safe Area insets 가져오기
-  const insets = useSafeAreaInsets();
-  
-  // Context 안전장치 추가
   const authContext = useAuth();
-  const guideContext = useGuide();
   const eventsContext = useEvents();
-  
-  // Context가 완전히 초기화되지 않은 경우 조기 반환
-  if (!authContext || !guideContext || !eventsContext) {
+
+  if (!authContext || !eventsContext) {
     return null;
   }
-  
-  const { user } = authContext;
-  const { guideStates, currentGuide, currentStep, resetGuide, startGuide, completeGuide, nextStep, exitGuide, setCurrentStep, setCurrentGuide } = guideContext;
-  const { userCreatedEvents } = eventsContext;
-  
-  // 사용자 프로필 상태 추가
-  const [userProfile, setUserProfile] = useState(null);
-  
-  // 사용자가 처음으로 모임을 만든 경우인지 확인
-  const [hasShownFirstMeetingGuide, setHasShownFirstMeetingGuide] = useState(false);
-  const [previousCreatedEventsCount, setPreviousCreatedEventsCount] = useState(0);
-  const [hasShownMeetingCardGuide, setHasShownMeetingCardGuide] = useState(false);
-  const [hasCompletedStep2, setHasCompletedStep2] = useState(false);
-  const [hasCompletedStep3, setHasCompletedStep3] = useState(false);
-  
-  // 가이드 타겟 refs
-  const [createMeetingCardRef, setCreateMeetingCardRef] = useState(null);
-  const [myCreatedMeetingsSectionRef, setMyCreatedMeetingsSectionRef] = useState(null);
-  const [meetingCardRef, setMeetingCardRef] = useState(null);
-  const [meetingCardMenuRef, setMeetingCardMenuRef] = useState(null);
-  
-  // 3단계 가이드 완료는 onNext 콜백에서 직접 처리
-  
-  // 5단계 가이드 완료는 onNext 콜백에서 직접 처리
-  
-  // Safe Area 기반 위치 보정 함수
-  const applySafeAreaCorrection = (x, y, width, height) => {
-    // Status Bar 높이 보정 (개발환경과 프로덕트 환경 차이)
-    const statusBarCorrection = insets.top;
-    
-    return {
-      x: x,
-      y: y - statusBarCorrection, // Status Bar 높이만큼 위로 조정
-      width: width,
-      height: height
-    };
-  };
 
-  // 하이브리드 측정 함수 (Safe Area 보정 적용)
-  const measureTargetPositionHybrid = (targetRef, targetId, basePosition) => {
-    if (!targetRef || typeof targetRef.measureInWindow !== 'function') {
-      // ref가 없으면 Safe Area 보정된 기본값 사용
-      const correctedPosition = applySafeAreaCorrection(
-        basePosition.x, 
-        basePosition.y, 
-        basePosition.width, 
-        basePosition.height
-      );
-      setGuideTargetPosition(targetId, correctedPosition.x, correctedPosition.y, correctedPosition.width, correctedPosition.height);
-      return;
-    }
-
-    try {
-      targetRef.measureInWindow((x, y, width, height) => {
-        try {
-          // 측정값 유효성 검사
-          if (typeof x !== 'number' || typeof y !== 'number' || typeof width !== 'number' || typeof height !== 'number' ||
-              isNaN(x) || isNaN(y) || isNaN(width) || isNaN(height) ||
-              width <= 0 || height <= 0) {
-            // 유효하지 않은 값이면 기본값 사용
-            const correctedPosition = applySafeAreaCorrection(
-              basePosition.x, 
-              basePosition.y, 
-              basePosition.width, 
-              basePosition.height
-            );
-            setGuideTargetPosition(targetId, correctedPosition.x, correctedPosition.y, correctedPosition.width, correctedPosition.height);
-            return;
-          }
-
-          const offsetX = x - basePosition.x;
-          const offsetY = y - basePosition.y;
-
-          let finalPosition;
-
-          if (Math.abs(offsetX) > 100 || Math.abs(offsetY) > 100) {
-            // 오프셋이 너무 크면 Safe Area 보정된 기본값 사용
-            finalPosition = applySafeAreaCorrection(
-              basePosition.x, 
-              basePosition.y, 
-              basePosition.width, 
-              basePosition.height
-            );
-          } else {
-            // 합리적인 범위 내면 측정값에 Safe Area 보정 적용
-            finalPosition = applySafeAreaCorrection(x, y, width, height);
-          }
-          
-          setGuideTargetPosition(targetId, finalPosition.x, finalPosition.y, finalPosition.width, finalPosition.height);
-        } catch (error) {
-          console.error('가이드 타겟 위치 측정 콜백 오류:', error);
-          // 에러 발생 시 기본값 사용
-          const correctedPosition = applySafeAreaCorrection(
-            basePosition.x, 
-            basePosition.y, 
-            basePosition.width, 
-            basePosition.height
-          );
-          setGuideTargetPosition(targetId, correctedPosition.x, correctedPosition.y, correctedPosition.width, correctedPosition.height);
-        }
-      });
-    } catch (error) {
-      console.error('가이드 타겟 위치 측정 오류:', error);
-      // 에러 발생 시 기본값 사용
-      const correctedPosition = applySafeAreaCorrection(
-        basePosition.x, 
-        basePosition.y, 
-        basePosition.width, 
-        basePosition.height
-      );
-      setGuideTargetPosition(targetId, correctedPosition.x, correctedPosition.y, correctedPosition.width, correctedPosition.height);
-    }
-  };
-
-  // 가이드 타겟 위치 설정 함수
-  const setGuideTargetPosition = (targetId, x, y, width, height) => {
-    // 가이드 타겟 위치를 저장하는 로직 (HomeScreen과 동일한 방식으로 구현)
-    // 실제로는 GuideContext나 별도 상태로 관리해야 할 수 있음
-  };
-  
-  // 가이드 타겟 위치 동적 계산 함수
-  const getGuideTargetPosition = (targetId) => {
-    const screenWidth = Dimensions.get('window').width;
-    
-    switch (targetId) {
-      case 'createMeetingCard':
-        return createMeetingCardRef ? 
-          (() => {
-            let position = { x: screenWidth / 2, y: 210 };
-            createMeetingCardRef.measureInWindow((x, y, width, height) => {
-              const offsetX = x - 5;
-              const offsetY = y - 210;
-              if (Math.abs(offsetX) <= 100 && Math.abs(offsetY) <= 100) {
-                position = { x: x + width / 2, y: y + height / 2 };
-              }
-            });
-            return position;
-          })() : 
-          { x: screenWidth / 2, y: 210 };
-          
-      case 'myCreatedMeetingsSection':
-        return myCreatedMeetingsSectionRef ? 
-          (() => {
-            let position = { x: screenWidth / 2, y: 480 };
-            myCreatedMeetingsSectionRef.measureInWindow((x, y, width, height) => {
-              const offsetX = x - 5;
-              const offsetY = y - 480;
-              if (Math.abs(offsetX) <= 100 && Math.abs(offsetY) <= 100) {
-                position = { x: x + width / 2, y: y + height / 2 };
-              }
-            });
-            return position;
-          })() : 
-          { x: screenWidth / 2, y: 480 };
-          
-      case 'meetingCard':
-        return meetingCardRef ? 
-          (() => {
-            let position = { x: screenWidth - 54, y: 195 };
-            meetingCardRef.measureInWindow((x, y, width, height) => {
-              const offsetX = x - (screenWidth - 54);
-              const offsetY = y - 195;
-              if (Math.abs(offsetX) <= 100 && Math.abs(offsetY) <= 100) {
-                position = { x: x + width / 2, y: y + height / 2 };
-              }
-            });
-            return position;
-          })() : 
-          { x: screenWidth - 54, y: 195 };
-          
-      case 'meetingCardMenu':
-        return meetingCardMenuRef ? 
-          (() => {
-            let position = { x: screenWidth / 2, y: 270 };
-            meetingCardMenuRef.measureInWindow((x, y, width, height) => {
-              const offsetX = x - (screenWidth / 2);
-              const offsetY = y - 270;
-              if (Math.abs(offsetX) <= 100 && Math.abs(offsetY) <= 100) {
-                position = { x: x + width / 2, y: y + height / 2 };
-              }
-            });
-            return position;
-          })() : 
-          { x: screenWidth / 2, y: 270 };
-          
-      default:
-        return { x: 200, y: 300 };
-    }
-  };
-  
-  // 가이드 타겟 크기 동적 계산 함수
-  const getGuideTargetSize = (targetId) => {
-    const screenWidth = Dimensions.get('window').width;
-    
-    switch (targetId) {
-      case 'createMeetingCard':
-        return createMeetingCardRef ? 
-          (() => {
-            let size = { width: screenWidth - 10, height: 120 };
-            createMeetingCardRef.measureInWindow((x, y, width, height) => {
-              const offsetX = x - 5;
-              const offsetY = y - 210;
-              if (Math.abs(offsetX) <= 100 && Math.abs(offsetY) <= 100) {
-                size = { width, height };
-              }
-            });
-            return size;
-          })() : 
-          { width: screenWidth - 10, height: 120 };
-          
-      case 'myCreatedMeetingsSection':
-        return myCreatedMeetingsSectionRef ? 
-          (() => {
-            let size = { width: screenWidth - 10, height: 140 };
-            myCreatedMeetingsSectionRef.measureInWindow((x, y, width, height) => {
-              const offsetX = x - 5;
-              const offsetY = y - 480;
-              if (Math.abs(offsetX) <= 100 && Math.abs(offsetY) <= 100) {
-                size = { width, height };
-              }
-            });
-            return size;
-          })() : 
-          { width: screenWidth - 10, height: 140 };
-          
-      case 'meetingCard':
-        return meetingCardRef ? 
-          (() => {
-            let size = { width: 40, height: 40 };
-            meetingCardRef.measureInWindow((x, y, width, height) => {
-              const offsetX = x - (screenWidth - 54);
-              const offsetY = y - 195;
-              if (Math.abs(offsetX) <= 100 && Math.abs(offsetY) <= 100) {
-                size = { width, height };
-              }
-            });
-            return size;
-          })() : 
-          { width: 40, height: 40 };
-          
-      case 'meetingCardMenu':
-        return meetingCardMenuRef ? 
-          (() => {
-            let size = { width: screenWidth - 20, height: 220 };
-            meetingCardMenuRef.measureInWindow((x, y, width, height) => {
-              const offsetX = x - (screenWidth / 2);
-              const offsetY = y - 270;
-              if (Math.abs(offsetX) <= 100 && Math.abs(offsetY) <= 100) {
-                size = { width, height };
-              }
-            });
-            return size;
-          })() : 
-          { width: screenWidth - 20, height: 220 };
-          
-      default:
-        return { width: 200, height: 250 };
-    }
-  };
-  
-  // 사용자 프로필 데이터 가져오기
-  useEffect(() => {
-    const fetchUserProfile = async () => {
-      if (!user?.uid) return;
-      
-      try {
-        const userRef = doc(firestore, 'users', user.uid);
-        const userSnap = await getDoc(userRef);
-        
-        if (userSnap.exists()) {
-          const userData = userSnap.data();
-          setUserProfile(userData);
-        }
-      } catch (error) {
-        console.error('사용자 프로필 로드 실패:', error);
-      }
-    };
-    
-    fetchUserProfile();
-  }, [user]);
-
-  // 모임탭 가이드 시작 조건: 온보딩 완료 + 가이드 미완료
-  useEffect(() => {
-    // 모든 필수 상태가 로드될 때까지 대기
-    if (!userProfile || !guideStates) {
-      return;
-    }
-    
-    // 온보딩 완료 후 모임탭 가이드가 완료되지 않았고, 현재 가이드가 진행 중이 아닐 때
-    // 그리고 2단계를 완료하지 않은 상태에서만 1~2단계 가이드 시작
-    if (userProfile.onboardingCompleted && 
-        !guideStates.meetingGuideCompleted && 
-        currentGuide !== 'meeting' &&
-        !hasCompletedStep2) { // 2단계 완료 후에는 1~2단계 가이드 재시작 방지
-      
-      // 이전 setTimeout 정리 (중복 실행 방지)
-      if (guideTimeoutRef.current) {
-        clearTimeout(guideTimeoutRef.current);
-        guideTimeoutRef.current = null;
-      }
-      
-      const screenWidth = Dimensions.get('window').width;
-      
-      // 하이브리드 측정으로 타겟 위치 설정
-      const createMeetingCardBasePosition = { x: 5, y: 210, width: screenWidth - 10, height: 120 };
-      measureTargetPositionHybrid(createMeetingCardRef, 'createMeetingCard', createMeetingCardBasePosition);
-      
-      const myCreatedMeetingsSectionBasePosition = { x: 5, y: 480, width: screenWidth - 10, height: 140 };
-      measureTargetPositionHybrid(myCreatedMeetingsSectionRef, 'myCreatedMeetingsSection', myCreatedMeetingsSectionBasePosition);
-      
-      // 1~2단계 가이드 자동 시작 (중복 실행 방지)
-      guideTimeoutRef.current = setTimeout(() => {
-        // 실행 시점에서 다시 한 번 조건 확인
-        if (userProfile.onboardingCompleted && 
-            !guideStates.meetingGuideCompleted && 
-            currentGuide !== 'meeting' &&
-            !hasCompletedStep2) { // 2단계 완료 후에는 1~2단계 가이드 재시작 방지
-          startGuide('meeting');
-        }
-        guideTimeoutRef.current = null;
-      }, 500);
-    }
-  }, [userProfile, guideStates, currentGuide, hasCompletedStep2]);
-
-  // setTimeout ID를 저장하기 위한 ref
-  const guideTimeoutRef = useRef(null);
-
-  // 새 모임 생성 감지 및 3단계 가이드 자동 시작
-  useEffect(() => {
-    const currentCreatedEventsCount = userCreatedEvents.filter(event => event.status !== 'ended').length;
-    
-    
-    // 새 모임이 생성되었고, 이전에 가이드를 보여주지 않았으며, 현재 가이드가 진행 중이 아닐 때
-    // 그리고 실제로 새 모임이 생성된 경우에만 (이전 개수보다 증가한 경우)
-    // 그리고 2단계가 완료된 후에만 3단계 시작
-    if (currentCreatedEventsCount > previousCreatedEventsCount && 
-        !hasShownFirstMeetingGuide && 
-        currentGuide !== 'meeting' &&
-        hasCompletedStep2) {
-      
-      
-      // 이전 setTimeout 정리 (새로운 모임 생성이 감지된 경우에만)
-      if (guideTimeoutRef.current) {
-        clearTimeout(guideTimeoutRef.current);
-        guideTimeoutRef.current = null;
-      }
-      
-      // 3단계 가이드 자동 시작 - 모임 생성 플로우 완전히 끝난 후 0.5초
-      guideTimeoutRef.current = setTimeout(() => {
-        // 실행 시점에서 다시 한 번 조건 확인
-        if (!hasShownFirstMeetingGuide && currentGuide !== 'meeting' && hasCompletedStep2) {
-          // 3단계 가이드 시작 전 하이브리드 측정
-          const screenWidth = Dimensions.get('window').width;
-          const myCreatedMeetingsSectionBasePosition = { x: 5, y: 480, width: screenWidth - 10, height: 140 };
-          measureTargetPositionHybrid(myCreatedMeetingsSectionRef, 'myCreatedMeetingsSection', myCreatedMeetingsSectionBasePosition);
-          
-          setCurrentStep(2); // 3단계 (0-based index)
-          setCurrentGuide('meeting');
-          setHasShownFirstMeetingGuide(true);
-        } else {
-        }
-        guideTimeoutRef.current = null;
-      }, 500); // 0.5초 후 시작 (모임 생성 플로우 완전히 끝난 후)
-    } else {
-    }
-    
-    setPreviousCreatedEventsCount(currentCreatedEventsCount);
-  }, [userCreatedEvents, previousCreatedEventsCount, hasShownFirstMeetingGuide, currentGuide, hasCompletedStep2, setCurrentStep, setCurrentGuide]);
-
-  // 컴포넌트 언마운트 시 타이머 정리
-  useEffect(() => {
-    return () => {
-      if (guideTimeoutRef.current) {
-        clearTimeout(guideTimeoutRef.current);
-      }
-    };
-  }, []);
-  
-  // 모임탭 가이드 단계 정의
-  const meetingGuideSteps = [
-    {
-      id: 'overview',
-      title: '모임탭',
-      description: `러닝 모임을 종합적으로 관리할 수 있는
-모임탭입니다`,
-      targetId: 'meetingTabOverview',
-      highlightShape: 'none',
-      showArrow: false,
-      arrowDirection: 'down',
-    },
-    {
-      id: 'createMeeting',
-      title: '새 모임 만들기',
-      description: `새로운 러닝 모임을 만들어보세요.
-모임을 만들면, 다음 가이드가 진행됩니다!`,
-      targetId: 'createMeetingCard',
-      highlightShape: 'rectangle',
-      showArrow: false,
-      arrowDirection: 'down',
-    },
-    {
-      id: 'myCreatedMeetings',
-      title: '내가 만든 모임',
-      description: `만든 모임들을 관리할 수 있습니다.
-모임 수정, 삭제, 참여자 확인이 가능해요.`,
-      targetId: 'myCreatedMeetingsSection',
-      highlightShape: 'rectangle',
-      showArrow: false,
-      arrowDirection: 'down',
-    },
-    {
-      id: 'meetingCard',
-      title: '모임카드 메뉴',
-      description: `모임카드의 메뉴 버튼을 클릭하면\n모임을 수정/삭제할 수 있습니다.`,
-      targetId: 'meetingCard',
-      highlightShape: 'circle',
-      showArrow: false,
-      arrowDirection: 'down',
-    },
-    {
-      id: 'meetingCardMenu',
-      title: '모임카드',
-      description: `잘 생성하셨습니다!\n모임카드를 클릭해서 상세 정보를 확인해보세요.`,
-      targetId: 'meetingCardMenu',
-      highlightShape: 'rectangle',
-      showArrow: false,
-      arrowDirection: 'down',
-    },
-  ];
-  
-  // 내가 만든 모임 화면 진입 시 4단계 가이드 시작 콜백
-  const handleMyCreatedScreenEnter = useCallback(() => {
-    try {
-      // 내가 만든 모임 화면 진입 시 4단계 가이드 시작
-      // 3단계 가이드를 완료한 후에만 4단계 시작
-      if (!hasShownMeetingCardGuide && currentGuide !== 'meeting' && hasCompletedStep3) {
-          setTimeout(() => {
-            try {
-              setCurrentStep(3); // 4단계 (0-based index)
-              setCurrentGuide('meeting');
-              setHasShownMeetingCardGuide(true);
-            } catch (error) {
-              console.error('❌ 4단계 가이드 시작 오류:', error);
-            }
-          }, 500);
-      } else {
-      }
-    } catch (error) {
-      console.error('❌ handleMyCreatedScreenEnter 오류:', error);
-    }
-  }, [hasShownMeetingCardGuide, currentGuide, hasCompletedStep3, setCurrentStep, setCurrentGuide]);
-
-  // 가이드 리셋 함수들 (개발환경에서만 사용)
-  const handleResetHomeGuide = () => {
-    resetGuide('home');
-    Alert.alert('가이드 리셋', '홈탭 가이드가 리셋되었습니다.');
-  };
-
-  const handleResetMeetingGuide = () => {
-    resetGuide('meeting');
-    // 로컬 상태들도 함께 리셋
-    setHasShownFirstMeetingGuide(false);
-    setHasShownMeetingCardGuide(false);
-    setHasCompletedStep2(false);
-    setHasCompletedStep3(false);
-    setPreviousCreatedEventsCount(0);
-    // 진행 중인 타이머도 정리
-    if (guideTimeoutRef.current) {
-      clearTimeout(guideTimeoutRef.current);
-      guideTimeoutRef.current = null;
-    }
-    Alert.alert('가이드 리셋', '모임탭 가이드가 리셋되었습니다.');
-  };
-
-  const handleResetAllGuides = () => {
-    resetGuide();
-    // 로컬 상태들도 함께 리셋
-    setHasShownFirstMeetingGuide(false);
-    setHasShownMeetingCardGuide(false);
-    setHasCompletedStep2(false);
-    setHasCompletedStep3(false);
-    setPreviousCreatedEventsCount(0);
-    // 진행 중인 타이머도 정리
-    if (guideTimeoutRef.current) {
-      clearTimeout(guideTimeoutRef.current);
-      guideTimeoutRef.current = null;
-    }
-    Alert.alert('가이드 리셋', '모든 가이드가 리셋되었습니다.');
-  };
-
-
-  return (
-    <View style={{ flex: 1 }}>
-      <ScheduleScreen 
-        {...props} 
-        onMyCreatedScreenEnter={handleMyCreatedScreenEnter}
-        onCreateMeetingCardRef={setCreateMeetingCardRef}
-        onMyCreatedMeetingsSectionRef={setMyCreatedMeetingsSectionRef}
-        onMeetingCardRef={setMeetingCardRef}
-        onMeetingCardMenuRef={setMeetingCardMenuRef}
-      />
-      
-      
-      {/* 가이드 오버레이 */}
-      {currentGuide === 'meeting' && meetingGuideSteps[currentStep] && (
-        <GuideOverlay
-          visible={true}
-          title={meetingGuideSteps[currentStep].title}
-          description={meetingGuideSteps[currentStep].description}
-          targetPosition={meetingGuideSteps[currentStep].highlightShape === 'none' ? null : 
-            getGuideTargetPosition(meetingGuideSteps[currentStep].targetId)}
-          targetSize={meetingGuideSteps[currentStep].highlightShape === 'none' ? null : 
-            getGuideTargetSize(meetingGuideSteps[currentStep].targetId)}
-          highlightShape={meetingGuideSteps[currentStep].highlightShape}
-          showArrow={meetingGuideSteps[currentStep].showArrow}
-          arrowDirection={meetingGuideSteps[currentStep].arrowDirection}
-          onNext={() => {
-            if (currentStep === 1) {
-              // 2단계에서 가이드 일시 종료 (완료 처리 안 함)
-              setHasCompletedStep2(true); // 2단계 완료 상태 설정
-              exitGuide(); // 가이드만 숨김, 완료 상태는 변경하지 않음
-            } else if (currentStep === 2) {
-              // 3단계에서 가이드 일시 종료 (완료 처리 안 함)
-              setHasCompletedStep3(true); // 3단계 완료 상태 설정
-              exitGuide(); // 가이드만 숨김, 완료 상태는 변경하지 않음
-              
-              // 3단계 완료 후 내가 생성한 모임 화면으로 안전하게 이동
-              setTimeout(() => {
-                try {
-                  setShowMyCreated(true);
-                } catch (error) {
-                  console.error('❌ 내가 생성한 모임 화면 이동 오류:', error);
-                }
-              }, 100);
-            } else if (currentStep === 3) {
-              // 4단계에서 다음 버튼 클릭 시 5단계로 진행
-              nextStep();
-            } else if (currentStep === 4) {
-              // 5단계 완료 시 가이드 완료 처리
-              completeGuide('meeting');
-            } else if (currentStep < meetingGuideSteps.length - 1) {
-              // 다음 단계로 진행
-              nextStep();
-            } else {
-              // 완료 처리
-              completeGuide('meeting');
-            }
-          }}
-          isLastStep={currentStep === 4}
-          targetId={meetingGuideSteps[currentStep].targetId}
-        />
-      )}
-    </View>
-  );
+  return <ScheduleScreen {...props} />;
 };
 
 
