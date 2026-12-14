@@ -211,6 +211,32 @@ service cloud.firestore {
         request.auth.uid == resource.data.reportedBy;
     }
 
+    // 코스 후기 (courseReviews) - 러닝카페·푸드 상세에 러너가 올리는 코스
+    match /courseReviews/{reviewId} {
+      allow read: if request.auth != null;
+      // 본인 이름으로만 올릴 수 있고, 수정은 없다 (지우고 다시 올린다)
+      allow create: if request.auth != null &&
+        request.resource.data.authorId == request.auth.uid &&
+        request.resource.data.placeId is string &&
+        request.resource.data.placeType in ['cafes', 'foods'] &&
+        request.resource.data.route is list &&
+        request.resource.data.route.size() <= 500 &&
+        request.resource.data.text is string &&
+        request.resource.data.text.size() <= 300;
+      allow delete: if request.auth != null &&
+        resource.data.authorId == request.auth.uid;
+    }
+
+    // 러닝 혜택 인증 기록 (benefitRedemptions) - 가게 QR로 인증할 때 남는다
+    match /benefitRedemptions/{redemptionId} {
+      allow read: if request.auth != null &&
+        resource.data.userId == request.auth.uid;
+      // 문서 ID가 "사용자_가게_기록"이라 같은 기록은 한 번만 만들 수 있다. 수정·삭제는 없다
+      allow create: if request.auth != null &&
+        request.resource.data.userId == request.auth.uid &&
+        redemptionId == request.auth.uid + '_' + request.resource.data.placeId + '_' + request.resource.data.recordKey;
+    }
+
     // 러닝카페 (cafes)
     match /cafes/{cafeId} {
       // ⚠️ APPLE 심사용 데모 모드 - 데모 계정 접근 허용

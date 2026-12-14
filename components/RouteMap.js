@@ -12,7 +12,7 @@ const normalizeCoordinates = (coordinates = []) => (
     .filter((coord) => Number.isFinite(coord.latitude) && Number.isFinite(coord.longitude))
 );
 
-const calcRegion = (coords) => {
+export const calcRegion = (coords) => {
   const lats = coords.map((c) => c.latitude);
   const lngs = coords.map((c) => c.longitude);
   const minLat = Math.min(...lats);

@@ -49,6 +49,7 @@
         <category android:name="android.intent.category.DEFAULT"/>
         <category android:name="android.intent.category.BROWSABLE"/>
         <data android:scheme="exp+runon"/>
+        <data android:scheme="runon"/>
       </intent-filter>
       <!-- Health Connect 권한 안내(Android 13 이하: Health Connect APK) -->
       <intent-filter>

@@ -1,6 +1,7 @@
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import courseFollowService from './courseFollowService';
 
 const BACKGROUND_RUNNING_LOCATION_TASK = 'BACKGROUND_RUNNING_LOCATION_TASK';
 const BUFFER_KEY = '@runon:background_location_buffer_v1';
@@ -45,6 +46,8 @@ if (!TaskManager.isTaskDefined(BACKGROUND_RUNNING_LOCATION_TASK)) {
     if (!Array.isArray(locations) || locations.length === 0) return;
     const normalized = locations.map(toCoordItem).filter(Boolean);
     await appendBufferItems(normalized);
+    // 화면이 꺼져 있을 때의 코스 이탈 확인 (따라 달리는 코스가 없으면 아무 일도 하지 않는다)
+    if (normalized.length > 0) courseFollowService.check(normalized[normalized.length - 1]);
   });
 }
 

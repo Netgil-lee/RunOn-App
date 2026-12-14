@@ -7,11 +7,14 @@ import { Audio } from 'expo-av';
 import runOnRunningService from '../services/runOnRunningService';
 import runningStatsService from '../services/runningStatsService';
 import backgroundLocationService from '../services/backgroundLocationService';
+import courseFollowService from '../services/courseFollowService';
 import runningTrackingSessionService from '../services/runningTrackingSessionService';
 import RunSummary from '../components/RunSummary';
 import useHomeSummary from '../hooks/useHomeSummary';
 import { useAuth } from '../contexts/AuthContext';
 import { splitDistance, paceDisplay, formatDurationShort, weekProgress } from '../utils/runDisplay';
+import { getCourseProgress, passesNear, OFF_COURSE_M } from '../utils/courseGeo';
+import { getItemCoords, formatDistanceLabel } from '../utils/mapSheetList';
 import { getAppleFitnessService } from '../services/getAppleFitnessService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../contexts/ThemeContext';
@@ -88,13 +91,18 @@ const toMapCoords = (coords = []) => (
 
 const GPS_READY_BEEP_URI_1S = 'data:audio/wav;base64,UklGRmQfAABXQVZFZm10IBAAAAABAAEAoA8AAEAfAAACABAAZGF0YUAfAAAAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00wAAzCwAADTTAADMLAAANNMAAMwsAAA00w==';
 
-const RunningTrackerScreen = ({ navigation }) => {
+const RunningTrackerScreen = ({ navigation, route }) => {
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { weekDistanceMeters, weeklyGoalKm } = useHomeSummary(user);
   const [showHoldHint, setShowHoldHint] = useState(false);
+  // 이 코스로 달리기: { route, authorName, distanceMeters, place }. 없으면 평소 측정과 같다
+  const [followCourse, setFollowCourse] = useState(route?.params?.followCourse || null);
+  const followCourseRef = useRef(followCourse);
+  // 화면을 나가면 코스 이탈 확인도 멈춘다
+  useEffect(() => () => courseFollowService.stop(), []);
   const holdAnim = useRef(new Animated.Value(0)).current;
   const [hasStartedRun, setHasStartedRun] = useState(false);
   const [isStartingRun, setIsStartingRun] = useState(false);
@@ -252,6 +260,7 @@ const RunningTrackerScreen = ({ navigation }) => {
       lastTimestampRef.current = nextTs;
       return;
     }
+    courseFollowService.check(nextCoord);
 
     const previous = lastCoordRef.current;
     const previousTimestamp = lastTimestampRef.current;
@@ -436,6 +445,7 @@ const RunningTrackerScreen = ({ navigation }) => {
         distanceMeters: savedDistance = 0,
         isPaused: wasPaused = false,
         lastCoord,
+        followCourse: savedCourse = null,
       } = savedSession;
 
       // 복구 가능한 세션이 있으면 사용자에게 선택지 제공
@@ -457,6 +467,10 @@ const RunningTrackerScreen = ({ navigation }) => {
             onPress: async () => {
               // prepareGps가 진행 중이어도 UI 피드백/좌표 덮어쓰기를 막음
               isRecoveryActiveRef.current = true;
+              followCourseRef.current = savedCourse;
+              setFollowCourse(savedCourse);
+              courseFollowService.start(savedCourse?.route);
+              courseFollowService.setPaused(wasPaused);
 
               // 백그라운드 버퍼에 쌓인 좌표 가져오기
               const buffered = await backgroundLocationService.consumeBufferedLocations().catch(() => []);
@@ -658,7 +672,9 @@ const RunningTrackerScreen = ({ navigation }) => {
         isPaused: false,
         pauseStartedAtMs: null,
         lastCoord: initialCoord,
+        followCourse: followCourseRef.current,
       });
+      courseFollowService.start(followCourseRef.current?.route);
 
       try {
         // "항상 허용"(ACCESS_BACKGROUND_LOCATION)을 best-effort로 요청해 둔다.
@@ -706,6 +722,7 @@ const RunningTrackerScreen = ({ navigation }) => {
     setIsPaused((prev) => {
       const next = !prev;
       isPausedRef.current = next;
+      courseFollowService.setPaused(next);
       if (next) {
         pauseStartedAtMsRef.current = Date.now();
       } else if (pauseStartedAtMsRef.current) {
@@ -865,6 +882,10 @@ const RunningTrackerScreen = ({ navigation }) => {
         endDate: workoutPayload.endDate.toISOString(),
       },
       saveStatus,
+      // 따라 달린 코스의 가게 근처를 실제로 지났으면 결과 화면에서 코스 후기를 권한다
+      coursePlace: followCourse?.place && passesNear(finalRouteCoordinates, getItemCoords(followCourse.place))
+        ? followCourse.place : null,
+      recordId: `runon-${startTimeRef.current.getTime()}`,
     });
   };
 
@@ -894,6 +915,7 @@ const RunningTrackerScreen = ({ navigation }) => {
       clearTimeout(sessionSaveTimerRef.current);
       sessionSaveTimerRef.current = null;
     }
+    courseFollowService.stop();
     await backgroundLocationService.stop().catch(() => {});
     await runningTrackingSessionService.clear().catch(() => {});
     const finalizedData = await buildFinalizedRunData();
@@ -928,6 +950,21 @@ const RunningTrackerScreen = ({ navigation }) => {
     ? (isGpsPreparing ? '위치 확인 중' : '위치를 잡았어요')
     : (isPaused ? '일시정지됨' : '측정 중');
   const heroDistance = splitDistance(distanceMeters);
+
+  // 코스 알약: 시작 전 → 코스까지 거리, 달리는 중 → 남은 거리, 벗어나면 노란색 안내
+  const courseProgress = followCourse ? getCourseProgress(mapCurrentLocation, followCourse.route) : null;
+  const courseReached = courseFollowService.hasReached();
+  const courseOff = !!courseProgress && hasStartedRun && courseReached && courseProgress.offMeters > OFF_COURSE_M;
+  let courseLabel = '';
+  if (followCourse) {
+    const courseKm = `${(followCourse.distanceMeters / 1000).toFixed(1)}km`;
+    if (!courseProgress) courseLabel = `${followCourse.authorName} 님의 코스 ${courseKm}`;
+    else if (!hasStartedRun) courseLabel = `${followCourse.authorName} 님의 코스 ${courseKm} · 코스까지 ${formatDistanceLabel(courseProgress.offMeters)}`;
+    else if (courseOff) courseLabel = `코스에서 ${formatDistanceLabel(courseProgress.offMeters)} 벗어났어요`;
+    else if (!courseReached) courseLabel = `코스까지 ${formatDistanceLabel(courseProgress.offMeters)}`;
+    else courseLabel = `코스 남은 거리 ${(courseProgress.remainingMeters / 1000).toFixed(1)}km`;
+  }
+  const coursePlaceCoords = followCourse ? getItemCoords(followCourse.place) : null;
   const week = weekProgress({ weekMeters: weekDistanceMeters, goalKm: weeklyGoalKm });
 
   return (
@@ -953,6 +990,20 @@ const RunningTrackerScreen = ({ navigation }) => {
           mapType="standard"
           onMapReady={() => setRunningMapStatus('ready')}
         >
+          {followCourse?.route?.length >= 2 && (
+            <Polyline
+              coordinates={followCourse.route}
+              strokeColor={isDark ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.32)'}
+              strokeWidth={6}
+              lineCap="round"
+              lineJoin="round"
+            />
+          )}
+          {coursePlaceCoords && (
+            <Marker coordinate={coursePlaceCoords} tracksViewChanges={markersTrackViewChanges} anchor={{ x: 0.5, y: 0.5 }}>
+              <View style={styles.coursePlaceMarker} />
+            </Marker>
+          )}
           {mapCoords.length >= 2 && (
             <Polyline
               coordinates={mapCoords}
@@ -1011,7 +1062,7 @@ const RunningTrackerScreen = ({ navigation }) => {
       {/* 백그라운드 위치 권한 미허용 경고 */}
       {!bgPermissionGranted && hasStartedRun && !isRunFinished && (
         <TouchableOpacity
-          style={[styles.bgPermissionWarning, { top: insets.top + 60 }]}
+          style={[styles.bgPermissionWarning, { top: insets.top + (followCourse ? 104 : 60) }]}
           onPress={() => Linking.openSettings()}
           activeOpacity={0.8}
         >
@@ -1044,6 +1095,15 @@ const RunningTrackerScreen = ({ navigation }) => {
         </View>
         <View style={styles.closeSpacer} />
       </View>
+
+      {!!courseLabel && !isRunFinished && (
+        <View style={[styles.courseChipWrap, { top: insets.top + 60 }]} pointerEvents="none">
+          <View style={[styles.statusChip, courseOff && styles.statusChipPaused]} accessibilityLiveRegion="polite">
+            <Ionicons name={courseOff ? 'warning-outline' : 'navigate-outline'} size={13} color={courseOff ? styles.statusTextPaused.color : colors.TEXT} />
+            <Text style={[styles.statusText, courseOff && styles.statusTextPaused]} numberOfLines={1}>{courseLabel}</Text>
+          </View>
+        </View>
+      )}
 
       <View style={[styles.bottomModal, { bottom: 28 + Math.max(insets.bottom, 0) }]}>
         {!hasStartedRun ? (
@@ -1352,6 +1412,21 @@ const createStyles = (colors, isDark) => {
     },
     statusChipPaused: {
       borderColor: warn,
+    },
+    courseChipWrap: {
+      position: 'absolute',
+      left: 16,
+      right: 16,
+      zIndex: 8,
+      alignItems: 'center',
+    },
+    coursePlaceMarker: {
+      width: 16,
+      height: 16,
+      borderRadius: 8,
+      borderWidth: 3,
+      borderColor: '#FFFFFF',
+      backgroundColor: colors.MEETING_ACCENT,
     },
     statusDot: {
       width: 8,

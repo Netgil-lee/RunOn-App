@@ -21,6 +21,7 @@ import evaluationService from '../services/evaluationService';
 import { getFirestore, doc, getDoc } from 'firebase/firestore';
 import firestoreService from '../services/firestoreService';
 import { useTheme } from '../contexts/ThemeContext';
+import RunningTypeIcon from '../components/RunningTypeIcon';
 
 const EventDetailScreen = forwardRef(({ route, navigation, onBottomButtonPropsChange, embedInExternalScrollView = false }, ref) => {
   const { colors } = useTheme();
@@ -486,6 +487,7 @@ const EventDetailScreen = forwardRef(({ route, navigation, onBottomButtonPropsCh
                 joinDate: event.createdAt ? new Date(event.createdAt).toLocaleDateString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit' }).replace(/\./g, '.') : '날짜 없음',
                 bio: userProfile?.profile?.bio || '자기소개를 입력해주세요.',
                 runningProfile: userProfile?.profile || null,
+                runningType: userProfile?.runningType || null,
                 age: userProfile?.profile?.age || null,
                 gender: userProfile?.gender || userProfile?.profile?.gender || null,
                 userId: participantId
@@ -569,9 +571,12 @@ const EventDetailScreen = forwardRef(({ route, navigation, onBottomButtonPropsCh
               )}
             </View>
             <View style={styles.participantInfo}>
-              <Text style={styles.participantName}>
-                {participant.isHost ? `호스트: ${participant.name}` : participant.name}
-              </Text>
+              <View style={styles.participantNameRow}>
+                <Text style={styles.participantName} numberOfLines={1}>
+                  {participant.isHost ? `호스트: ${participant.name}` : participant.name}
+                </Text>
+                <RunningTypeIcon type={participant.runningType} size={18} />
+              </View>
               <Text style={styles.participantBio} numberOfLines={2}>
                 {participant.bio}
               </Text>
@@ -1537,11 +1542,17 @@ const createStyles = (colors) => StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
   },
+  participantNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 4,
+  },
   participantName: {
+    flexShrink: 1,
     fontSize: 14,
     color: colors.TEXT,
     fontWeight: '500',
-    marginBottom: 4,
   },
   participantBio: {
     fontSize: 12,

@@ -19,6 +19,7 @@ const RunningResultScreen = ({ navigation, route }) => {
 
   const result = route?.params?.result || {};
   const workoutPayload = route?.params?.workoutPayload || null;
+  const coursePlace = route?.params?.coursePlace || null; // 이 코스로 달리기로 가게 근처를 달렸을 때만 온다
   const [saveStatus, setSaveStatus] = useState(route?.params?.saveStatus || 'unknown');
   const [isRetrying, setIsRetrying] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
@@ -95,6 +96,21 @@ const RunningResultScreen = ({ navigation, route }) => {
                 : <Text style={styles.retryButtonText}>다시 시도</Text>}
             </TouchableOpacity>
           </View>
+        )}
+        {coursePlace && (
+          <TouchableOpacity
+            style={styles.courseReviewButton}
+            activeOpacity={0.85}
+            onPress={() => navigation.navigate('CourseReviewUpload', {
+              place: coursePlace,
+              placeType: coursePlace.placeType,
+              recordId: route.params.recordId,
+            })}
+          >
+            <Ionicons name="map-outline" size={18} color={colors.TEXT} />
+            <Text style={styles.courseReviewButtonText} numberOfLines={1}>{coursePlace.name}에 코스 후기 올리기</Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.TEXT_SECONDARY} />
+          </TouchableOpacity>
         )}
       </RunSummary>
 
@@ -216,6 +232,23 @@ const createStyles = (colors, isDark) => {
       color: warn,
       fontSize: 14,
       fontWeight: '800',
+    },
+    courseReviewButton: {
+      minHeight: 52,
+      paddingHorizontal: 16,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.BORDER,
+      backgroundColor: colors.CARD,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    courseReviewButtonText: {
+      flex: 1,
+      color: colors.TEXT,
+      fontSize: 15,
+      fontWeight: '700',
     },
     actionRow: {
       flexDirection: 'row',
