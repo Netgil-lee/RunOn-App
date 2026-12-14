@@ -30,6 +30,9 @@ import {
   MannerScoreCard,
   TagBarsCard,
 } from '../components/profile/ProfileSections';
+import RunningTypeIcon from '../components/RunningTypeIcon';
+import useRunningType from '../hooks/useRunningType';
+import { getRunningType } from '../utils/runningType';
 import { buildProfileMeta } from '../utils/profileView';
 import evaluationService from '../services/evaluationService';
 import storageService from '../services/storageService';
@@ -222,6 +225,7 @@ const ProfileScreen = ({ navigation }) => {
     mannerScore: 5.0, // 초기값 5.0
     tags: [],
   });
+  const runningType = useRunningType(user?.uid, profile ? (profile.runningType ?? null) : undefined, activity);
 
   // 매너거리 데이터 가져오기
   const fetchMannerDistance = async () => {
@@ -865,6 +869,7 @@ const ProfileScreen = ({ navigation }) => {
             <View style={styles.pfHeaderText}>
               <View style={styles.pfNameRow}>
                 <Text style={styles.pfName} numberOfLines={1}>{profile?.displayName || '닉네임 없음'}</Text>
+                <RunningTypeIcon type={runningType} size={24} />
                 <View style={styles.pfLevelBadge}>
                   <Text style={styles.pfLevelBadgeText}>{getLevelInfo(profile?.runningProfile?.level).title}</Text>
                 </View>
@@ -923,6 +928,19 @@ const ProfileScreen = ({ navigation }) => {
                 <MannerDistanceDisplay currentDistance={mannerDistance.currentDistance} animated />
               </View>
             )}
+            <TouchableOpacity
+              style={[styles.pfCard, styles.pfTypeRow]}
+              activeOpacity={0.85}
+              onPress={() => navigation.navigate('RunningType', { type: runningType, nickname: profile?.displayName || '' })}
+              accessibilityRole="button"
+            >
+              <RunningTypeIcon type={runningType} size={48} />
+              <View style={styles.pfTypeText}>
+                <Text style={styles.pfTypeLabel}>러닝 성향</Text>
+                <Text style={styles.pfTypeName}>{getRunningType(runningType)?.name || '아직 알아가는 중'}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.TEXT_SECONDARY} />
+            </TouchableOpacity>
             <PreferenceCard runningProfile={profile?.runningProfile} onEdit={handleEdit} highlightAll />
           </View>
         )}
@@ -1307,6 +1325,24 @@ const createStyles = (colors) => StyleSheet.create({
     borderRadius: 16,
     backgroundColor: colors.SURFACE,
     padding: 18,
+  },
+  pfTypeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  pfTypeText: {
+    flex: 1,
+    gap: 2,
+  },
+  pfTypeLabel: {
+    fontSize: 13,
+    color: colors.TEXT_SECONDARY,
+  },
+  pfTypeName: {
+    fontSize: 17,
+    fontFamily: 'Pretendard-Bold',
+    color: colors.TEXT,
   },
   // 프로필 수정
   pfEditSection: {

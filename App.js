@@ -22,6 +22,7 @@ import { GuideProvider } from './contexts/GuideContext';
 import { PremiumProvider } from './contexts/PremiumContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import ThemedStatusBar from './components/ThemedStatusBar';
+import { parseBenefitUrl } from './utils/benefitCertify';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -34,6 +35,7 @@ export default function App() {
   const [fontsLoaded, setFontsLoaded] = useState(false);
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [pendingDeepLinkEventId, setPendingDeepLinkEventId] = useState(null);
+  const [pendingBenefit, setPendingBenefit] = useState(null); // 가게 QR: { placeType, placeId }
   const [forceUpdate, setForceUpdate] = useState({ required: false, storeUrl: null });
   const navigationRef = useRef(null);
 
@@ -52,7 +54,23 @@ export default function App() {
     if (eventId) {
       setPendingDeepLinkEventId(eventId);
     }
+    const benefit = parseBenefitUrl(url);
+    if (benefit) setPendingBenefit(benefit);
   }, [extractEventIdFromUrl]);
+
+  // 가게 QR(runon://benefit/…)로 들어오면 로그인된 뒤 러닝 혜택 인증 화면을 연다
+  const tryNavigateToBenefit = useCallback(() => {
+    if (!pendingBenefit) return;
+    const navigation = navigationRef.current;
+    if (!navigation?.isReady?.()) return;
+    if (!navigation.getRootState?.()?.routeNames?.includes('BenefitCertify')) return;
+    navigation.navigate('BenefitCertify', pendingBenefit);
+    setPendingBenefit(null);
+  }, [pendingBenefit]);
+
+  useEffect(() => {
+    tryNavigateToBenefit();
+  }, [tryNavigateToBenefit]);
 
   const tryNavigateToDeepLinkedEvent = useCallback(() => {
     if (!pendingDeepLinkEventId) return;
@@ -269,9 +287,13 @@ export default function App() {
         ref={navigationRef}
         onReady={() => {
           tryNavigateToDeepLinkedEvent();
+          tryNavigateToBenefit();
           pushNotificationService.handleInitialNotificationResponse();
         }}
-        onStateChange={tryNavigateToDeepLinkedEvent}
+        onStateChange={() => {
+          tryNavigateToDeepLinkedEvent();
+          tryNavigateToBenefit();
+        }}
       >
         <ThemeProvider>
           <ThemedStatusBar />

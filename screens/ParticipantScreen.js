@@ -15,6 +15,7 @@ import evaluationService from '../services/evaluationService';
 import mannerDistanceService from '../services/mannerDistanceService';
 import MannerDistanceDisplay from '../components/MannerDistanceDisplay';
 import { PreferenceCard, ActivityStatsRow, TagBarsCard } from '../components/profile/ProfileSections';
+import RunningTypeIcon from '../components/RunningTypeIcon';
 import { buildProfileMeta } from '../utils/profileView';
 import blacklistService from '../services/blacklistService';
 import firestoreService from '../services/firestoreService';
@@ -37,6 +38,7 @@ const ParticipantScreen = ({ route, navigation }) => {
   const [mannerDistance, setMannerDistance] = useState(null);
   const [isBlocking, setIsBlocking] = useState(false);
   const [participantInstagramId, setParticipantInstagramId] = useState(participant?.instagramId || '');
+  const [runningType, setRunningType] = useState(participant?.runningType || null);
   // 내 러닝 취향: 상대와 같은 항목을 표시하는 데 쓴다
   const [myRunningProfile, setMyRunningProfile] = useState(null);
 
@@ -192,6 +194,7 @@ const ParticipantScreen = ({ route, navigation }) => {
         const participantProfile = await firestoreService.getUserProfile(participant.id);
         const instagramId = participantProfile?.profile?.instagramId || participantProfile?.instagramId || '';
         setParticipantInstagramId(instagramId);
+        setRunningType(participantProfile?.runningType || null);
       } catch (error) {
         console.error('참여자 인스타 계정 로딩 오류:', error);
       }
@@ -270,6 +273,7 @@ const ParticipantScreen = ({ route, navigation }) => {
           <View style={styles.profileText}>
             <View style={styles.nameRow}>
               <Text style={styles.profileName} numberOfLines={1}>{participant?.name}</Text>
+              <RunningTypeIcon type={runningType} size={24} />
               <View style={styles.levelBadge}>
                 <Text style={styles.levelText}>{getLevelInfo(participant?.level).title}</Text>
               </View>

@@ -22,6 +22,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { FilterChips } from '../components/home/HomeSection';
 import EventCard from '../components/map/EventCard';
 import PlaceRow from '../components/map/PlaceRow';
+import CourseReviewSection from '../components/map/CourseReviewSection';
 import {
   SheetHeader, SheetSearchBar, SheetTopSlot, CollapsedPreview, CollapsedEmpty, SheetEmptyState,
   SHEET_COLLAPSED_VISIBLE_HEIGHT,
@@ -1832,9 +1833,13 @@ const MapScreen = ({ navigation, route }) => {
                         <Text style={styles.cafeDetailBenefitText}>
                           {selectedCafe.runningCertificationBenefit}
                         </Text>
+                        <Text style={styles.cafeBenefitHint}>오늘 달린 뒤 가게에 있는 QR을 아이폰 카메라로 찍으면 인증할 수 있어요.</Text>
                       </View>
                     </View>
                   )}
+
+                  {/* 코스 후기 */}
+                  <CourseReviewSection place={selectedCafe} placeType="cafes" />
                   
                   {/* 주소 */}
                   {selectedCafe.address && (
@@ -1985,9 +1990,13 @@ const MapScreen = ({ navigation, route }) => {
                         <Text style={styles.cafeDetailBenefitText}>
                           {selectedFood.runningCertificationBenefit}
                         </Text>
+                        <Text style={styles.cafeBenefitHint}>오늘 달린 뒤 가게에 있는 QR을 아이폰 카메라로 찍으면 인증할 수 있어요.</Text>
                       </View>
                     </View>
                   )}
+
+                  {/* 코스 후기 */}
+                  <CourseReviewSection place={selectedFood} placeType="foods" />
                   
                   {selectedFood.address && (
                     <View style={styles.cafeDetailSection}>
@@ -2351,6 +2360,12 @@ const createStyles = (colors) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: 4,
+  },
+  cafeBenefitHint: {
+    marginTop: 8,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.TEXT_SECONDARY,
   },
   cafeDetailBenefitText: {
     color: colors.PRIMARY,

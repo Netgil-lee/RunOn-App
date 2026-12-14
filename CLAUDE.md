@@ -108,6 +108,13 @@ BottomTab 5개: `홈(HomeTab)` / `모임(ScheduleTab)` / `지도(MapTab)` / `커
 
 프로필 탭은 상단 기본 정보 아래에 "러닝 프로필 / 커뮤니티 활동" 두 탭, 참여자 프로필은 탭 없이 한 화면. 두 화면이 `components/profile/ProfileSections.js`의 카드(러닝 취향·활동 숫자·러닝 매너·받은 태그)와 `MannerDistanceDisplay`를 함께 쓴다. 매너거리 단계, 받은 태그 해석, 나와 같은 취향 표시는 `utils/profileView.js`. 스펙과 결정 기록은 `design/profile-redesign/`.
 
+### 코스 후기 · 이 코스로 달리기 · 러닝 혜택 인증
+
+- **코스 후기**: 러닝카페·푸드 상세의 `components/map/CourseReviewSection.js` → `CourseReviewDetailScreen`(지도 확대, 삭제·신고) / `CourseReviewUploadScreen`. Firestore `courseReviews`(`services/courseReviewService.js`). 가게에서 500m 안을 지난 RunOn 기록만 올릴 수 있고 경로는 500점으로 줄여 저장. 좌표 계산은 `utils/courseGeo.js`
+- **이 코스로 달리기**: `RunningTracker`에 `followCourse` 파라미터를 넘기면 흐린 코스 선 + 둘째 알약이 더해진다. 코스에 한 번 올라선 뒤 100m 넘게 벗어나면 진동, 화면이 꺼져 있으면 로컬 알림
+- **러닝 성향 8종**: 판정 `utils/runningType.js`(최근 8주, 5회 미만이면 없음), 아이콘 `components/RunningTypeIcon.js`. 내 프로필을 열 때 `hooks/useRunningType.js`가 판정해 `users.runningType`에 저장 → 참여자 목록·코스 후기에 표시
+- **러닝 혜택 인증**: 가게 QR은 `runon://benefit/{cafes|foods}/{가게 ID}` 링크(아이폰 카메라로 찍음, 앱 안 스캐너 없음) → `BenefitCertifyScreen`. 오늘 달린 기록만, 최소 거리는 혜택 문구의 "Nkm"를 읽음(`parseBenefitMinKm`), 가게 100m 안에서만, 같은 기록은 가게당 한 번(`benefitRedemptions`, 규칙은 `utils/benefitCertify.js`)
+
 ### 하단 탭바 (`components/PillTabBar.js`)
 
 화면 위에 떠 있는 알약 모양(반투명 + 블러)이라 레이아웃 공간을 차지하지 않는다. 탭 화면의 스크롤 하단 여백과 하단 고정 버튼은 `constants/layout.js`의 `useTabBarSpace()`만큼 띄울 것.

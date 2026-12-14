@@ -25,6 +25,10 @@ import SearchScreen from '../screens/SearchScreen';
 import RunningTrackerScreen from '../screens/RunningTrackerScreen';
 import RunningResultScreen from '../screens/RunningResultScreen';
 import RunningStatsScreen from '../screens/RunningStatsScreen';
+import CourseReviewDetailScreen from '../screens/CourseReviewDetailScreen';
+import CourseReviewUploadScreen from '../screens/CourseReviewUploadScreen';
+import RunningTypeScreen from '../screens/RunningTypeScreen';
+import BenefitCertifyScreen from '../screens/BenefitCertifyScreen';
 
 import AppIntroScreen from '../screens/AppIntroScreen';
 import AppGuideScreen from '../screens/AppGuideScreen';
@@ -144,6 +148,10 @@ const AppNavigator = ({ isDemoMode = false }) => {
         <Stack.Screen name="RunningTracker" component={RunningTrackerScreen} />
         <Stack.Screen name="RunningResult" component={RunningResultScreen} />
         <Stack.Screen name="RunningStats" component={RunningStatsScreen} />
+        <Stack.Screen name="CourseReviewDetail" component={CourseReviewDetailScreen} />
+        <Stack.Screen name="CourseReviewUpload" component={CourseReviewUploadScreen} />
+        <Stack.Screen name="RunningType" component={RunningTypeScreen} />
+        <Stack.Screen name="BenefitCertify" component={BenefitCertifyScreen} />
         <Stack.Screen name="BlacklistManagement" component={BlacklistManagementScreen} />
         <Stack.Screen name="Premium" component={PremiumScreen} />
       </Stack.Navigator>
